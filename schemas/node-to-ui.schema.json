@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://verseview-listener.local/schemas/node-to-ui.schema.json",
+  "title": "Node Backend to Web UI SSE Event Protocol",
+  "protocolVersion": "1.0",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocolVersion", "installed", "running", "model"],
+      "properties": {
+        "type": { "const": "status" },
+        "protocolVersion": { "type": "string" },
+        "installed": { "type": "boolean" },
+        "running": { "type": "boolean" },
+        "device": { "type": ["string", "null"] },
+        "sourceType": { "type": ["string", "null"] },
+        "sourceLabel": { "type": ["string", "null"] },
+        "model": { "type": "string" },
+        "parser": { "type": ["string", "null"] },
+        "pass1Only": { "type": "boolean" },
+        "followReading": { "type": "boolean" },
+        "context": { "type": ["object", "null"] },
+        "prevContext": { "type": ["object", "null"] },
+        "pinnedContext": { "type": ["object", "null"] },
+        "power": { "type": ["object", "null"] },
+        "audioHealth": { "type": ["object", "null"] },
+        "speculativePreview": { "type": "boolean" },
+        "speculativeAutoPaused": { "type": "boolean" },
+        "smartDedupe": { "type": "boolean" },
+        "error": { "type": ["string", "null"] },
+        "exitCode": { "type": ["number", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "context"],
+      "properties": {
+        "type": { "const": "context" },
+        "context": { "type": ["object", "null"] },
+        "prevContext": { "type": ["object", "null"] },
+        "pinnedContext": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "rms"],
+      "properties": {
+        "type": { "const": "level" },
+        "rms": { "type": "number" },
+        "audioHealth": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "partial" },
+        "text": { "type": "string" },
+        "tAudio": { "type": ["number", "null"] },
+        "source": { "type": "string" },
+        "latencyMs": { "type": "number" },
+        "context": { "type": ["object", "null"] },
+        "prevContext": { "type": ["object", "null"] },
+        "pinnedContext": { "type": ["object", "null"] },
+        "pass1Only": { "type": "boolean" },
+        "lowEnglishness": { "type": "boolean" },
+        "trace": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "final" },
+        "text": { "type": "string" },
+        "tAudio": { "type": ["number", "null"] },
+        "audioDurSec": { "type": ["number", "null"] },
+        "tSpeechEnd": { "type": ["number", "null"] },
+        "source": { "type": "string" },
+        "latencyMs": { "type": "number" },
+        "context": { "type": ["object", "null"] },
+        "prevContext": { "type": ["object", "null"] },
+        "pinnedContext": { "type": ["object", "null"] },
+        "pass1Only": { "type": "boolean" },
+        "lowEnglishness": { "type": "boolean" },
+        "trace": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "matches"],
+      "properties": {
+        "type": { "const": "verses" },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["bookNum", "chNum", "verseNum", "reference", "eventType"],
+            "properties": {
+              "bookNum": { "type": "number" },
+              "chNum": { "type": "number" },
+              "verseNum": { "type": "number" },
+              "verseEnd": { "type": ["number", "null"] },
+              "activeVerse": { "type": "number" },
+              "englishBook": { "type": "string" },
+              "malayalamBook": { "type": "string" },
+              "rangeVerses": { "type": ["array", "null"] },
+              "reference": { "type": "string" },
+              "malayalamReference": { "type": "string" },
+              "englishText": { "type": "string" },
+              "malayalamText": { "type": "string" },
+              "confidence": { "type": "number" },
+              "matchType": { "type": "string" },
+              "eventType": { "enum": ["candidate", "confirmed"] },
+              "evidenceText": { "type": "string" }
+            }
+          }
+        },
+        "context": { "type": ["object", "null"] }
+      }
+    }
+  ]
+}

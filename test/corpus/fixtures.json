@@ -1,0 +1,934 @@
+[
+  {
+    "id": "live_esther_split_bigram",
+    "category": "live_failure",
+    "description": "Multi-utterance split + ASR split 'Esther' -> 'As there' + inverted 'verse 2 and 3 from chapter 1'",
+    "events": [
+      {
+        "type": "final",
+        "text": "Let's read from the book of 1 Kings chapter 3 verse 21.",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Let's look at from",
+        "tStart": 15,
+        "tEnd": 16.2
+      },
+      {
+        "type": "final",
+        "text": "As there",
+        "tStart": 16.6,
+        "tEnd": 17.5
+      },
+      {
+        "type": "final",
+        "text": "Um verse 2 and 3 from chapter 1.",
+        "tStart": 18,
+        "tEnd": 20.5
+      }
+    ],
+    "expected": [
+      "1 Kings 3:21",
+      "Esther 1:2-3"
+    ]
+  },
+  {
+    "id": "live_esther_negative_casual",
+    "category": "hard_negative",
+    "description": "'As there' in casual speech with NO numeric slot must NEVER fire Esther",
+    "events": [
+      {
+        "type": "final",
+        "text": "As there is no other name under heaven given among men.",
+        "tStart": 1,
+        "tEnd": 4
+      },
+      {
+        "type": "final",
+        "text": "As there are many people here today we welcome everyone.",
+        "tStart": 6,
+        "tEnd": 9.5
+      }
+    ],
+    "expected": []
+  },
+  {
+    "id": "live_job_luke_verbal_bridges",
+    "category": "live_failure",
+    "description": "Verbal bridges 'In Job it says in chapter 1 verse 7' and 'Luke says in chapter five seven'",
+    "events": [
+      {
+        "type": "final",
+        "text": "Let's read from the book of 1 Kings chapter 3 verse 21.",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "In Job it says in chapter 1 verse 7",
+        "tStart": 10,
+        "tEnd": 12.5
+      },
+      {
+        "type": "final",
+        "text": "Luke says in chapter five seven",
+        "tStart": 20,
+        "tEnd": 22.5
+      }
+    ],
+    "expected": [
+      "1 Kings 3:21",
+      "Job 1:7",
+      "Luke 5:7"
+    ]
+  },
+  {
+    "id": "live_corinthians_bare_family",
+    "category": "live_failure",
+    "description": "Bare 'Corinthians 2.1' resolves to active/provisional 1 Corinthians",
+    "events": [
+      {
+        "type": "final",
+        "text": "You can see Paul in 1 Corinthians.",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Corinthians 2.1",
+        "tStart": 4.5,
+        "tEnd": 6
+      }
+    ],
+    "expected": [
+      "1 Corinthians 2:1"
+    ]
+  },
+  {
+    "id": "live_mark_chapter_bare_verse",
+    "category": "live_failure",
+    "description": "'And then the book of Mark' | 'CHAPTER six Thirty One'",
+    "events": [
+      {
+        "type": "final",
+        "text": "And then the book of Mark",
+        "tStart": 1,
+        "tEnd": 2.5
+      },
+      {
+        "type": "final",
+        "text": "CHAPTER six Thirty One",
+        "tStart": 3.5,
+        "tEnd": 5.5
+      }
+    ],
+    "expected": [
+      "Mark 6:31"
+    ]
+  },
+  {
+    "id": "live_first_kings_3_utterances",
+    "category": "live_failure",
+    "description": "Standalone 'First Kings' | 'Chapter 2' | 'Verse 1' switching away from Job",
+    "events": [
+      {
+        "type": "final",
+        "text": "The book of um Job one verse seven",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "First Kings",
+        "tStart": 10,
+        "tEnd": 11
+      },
+      {
+        "type": "final",
+        "text": "Chapter 2",
+        "tStart": 12,
+        "tEnd": 13
+      },
+      {
+        "type": "final",
+        "text": "Verse 1",
+        "tStart": 14,
+        "tEnd": 15
+      }
+    ],
+    "expected": [
+      "Job 1:7",
+      "1 Kings 2:1"
+    ]
+  },
+  {
+    "id": "live_psalms_range_variants",
+    "category": "live_failure",
+    "description": "Range variants including 'verse 1 to verse 3' and 'verse 1 to 3 of chapter 23'",
+    "events": [
+      {
+        "type": "final",
+        "text": "Look up from the book of Psalms 23, verse 1 to verse 3.",
+        "tStart": 1,
+        "tEnd": 4
+      },
+      {
+        "type": "final",
+        "text": "Now read verses 4 through 6.",
+        "tStart": 25,
+        "tEnd": 27
+      }
+    ],
+    "expected": [
+      "Psalms 23:1-3",
+      "Psalms 23:4-6"
+    ]
+  },
+  {
+    "id": "range_continuation_after_early_ep",
+    "category": "split_continuation",
+    "description": "'John 3:16' | 'to 18' upgrades to John 3:16-18; 'Romans 8:28' | 'and verse 29'",
+    "events": [
+      {
+        "type": "final",
+        "text": "John 3:16",
+        "tStart": 1,
+        "tEnd": 2
+      },
+      {
+        "type": "final",
+        "text": "to 18",
+        "tStart": 2.4,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Romans 8:28",
+        "tStart": 12,
+        "tEnd": 13
+      },
+      {
+        "type": "final",
+        "text": "and verse 29",
+        "tStart": 13.4,
+        "tEnd": 14.2
+      }
+    ],
+    "expected": [
+      "John 3:16",
+      "John 3:16-18",
+      "Romans 8:28",
+      "Romans 8:29"
+    ]
+  },
+  {
+    "id": "split_context_20s_john",
+    "category": "context",
+    "description": "Book of John -> 20s later -> he says in 1:10",
+    "events": [
+      {
+        "type": "final",
+        "text": "Turn to the book of John",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "We have been studying this gospel all month.",
+        "tStart": 8,
+        "tEnd": 12
+      },
+      {
+        "type": "final",
+        "text": "He says in 1:10",
+        "tStart": 22,
+        "tEnd": 24
+      }
+    ],
+    "expected": [
+      "John 1:10"
+    ]
+  },
+  {
+    "id": "fuzzy_book_names",
+    "category": "fuzzy",
+    "description": "Sam's 23 verse 1, Salms 119 verse 12, Korinthians, Filipians, Samsung",
+    "events": [
+      {
+        "type": "final",
+        "text": "Sam's 23 verse 1",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Open to First Korinthians chapter 13 verse 4 through 7",
+        "tStart": 8,
+        "tEnd": 11
+      },
+      {
+        "type": "final",
+        "text": "Turn to Filipians 4:13",
+        "tStart": 15,
+        "tEnd": 17
+      },
+      {
+        "type": "final",
+        "text": "Look at verse 12 from Samsung 119",
+        "tStart": 22,
+        "tEnd": 25
+      }
+    ],
+    "expected": [
+      "Psalms 23:1",
+      "1 Corinthians 13:4-7",
+      "Philippians 4:13",
+      "Psalms 119:12"
+    ]
+  },
+  {
+    "id": "fused_digits_and_inverted",
+    "category": "explicit",
+    "description": "Isaiah 96 -> 9:6, Mark 1332 -> 13:32, verse two of Genesis chapter one",
+    "events": [
+      {
+        "type": "final",
+        "text": "Right there in Isaiah 96, the father is a prince.",
+        "tStart": 1,
+        "tEnd": 3.5
+      },
+      {
+        "type": "final",
+        "text": "In Mark 1332, about Jesus not knowing the hour.",
+        "tStart": 6,
+        "tEnd": 8.5
+      },
+      {
+        "type": "final",
+        "text": "And verse two of Genesis chapter one, the spirit of God.",
+        "tStart": 12,
+        "tEnd": 15
+      }
+    ],
+    "expected": [
+      "Isaiah 9:6",
+      "Mark 13:32",
+      "Genesis 1:2"
+    ]
+  },
+  {
+    "id": "hysteresis_crossref_preserves_anchor",
+    "events": [
+      {
+        "type": "final",
+        "text": "Turn to Psalm 16 verse 1",
+        "tStart": 1,
+        "tEnd": 2
+      },
+      {
+        "type": "final",
+        "text": "We also read in Exodus chapter 20 verse 3",
+        "tStart": 6,
+        "tEnd": 8
+      },
+      {
+        "type": "final",
+        "text": "Now look at verse 5",
+        "tStart": 11,
+        "tEnd": 12
+      }
+    ],
+    "expected": [
+      "Psalms 16:1",
+      "Exodus 20:3",
+      "Psalms 16:5"
+    ]
+  },
+  {
+    "id": "hysteresis_aside_vs_explicit_switch",
+    "events": [
+      {
+        "type": "final",
+        "text": "Turn to 2 Peter chapter 1 verse 12",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "As Paul also wrote in 2 Timothy chapter 4 verse 6",
+        "tStart": 7,
+        "tEnd": 9
+      },
+      {
+        "type": "final",
+        "text": "Now look at verse 15",
+        "tStart": 12,
+        "tEnd": 13
+      },
+      {
+        "type": "final",
+        "text": "Now let us turn to 2 Timothy chapter 3 verse 16",
+        "tStart": 18,
+        "tEnd": 20
+      }
+    ],
+    "expected": [
+      "2 Peter 1:12",
+      "2 Timothy 4:6",
+      "2 Peter 1:15",
+      "2 Timothy 3:16"
+    ]
+  },
+  {
+    "id": "ruth_root_inverted",
+    "category": "fuzzy",
+    "description": "'book of root' -> 'verse 16 to 17 from chapter 1' -> Ruth 1:16-17",
+    "events": [
+      {
+        "type": "final",
+        "text": "Open to the book of root",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Read verse 16 to 17 from chapter 1",
+        "tStart": 5,
+        "tEnd": 8
+      }
+    ],
+    "expected": [
+      "Ruth 1:16-17"
+    ]
+  },
+  {
+    "id": "hard_negatives_casual_english",
+    "category": "hard_negative",
+    "description": "Casual English with book homonyms, numbers, contractions, and 2-letter abbreviations",
+    "events": [
+      {
+        "type": "final",
+        "text": "My friend John got a new job over the last 3 years.",
+        "tStart": 1,
+        "tEnd": 4
+      },
+      {
+        "type": "final",
+        "text": "Mark my words, we need to act fast and check the numbers.",
+        "tStart": 6,
+        "tEnd": 9
+      },
+      {
+        "type": "final",
+        "text": "That is according to a human point-of-view. That's the second way.",
+        "tStart": 11,
+        "tEnd": 15
+      },
+      {
+        "type": "final",
+        "text": "The diagnosis is 4 weeks and I am 2 years older now.",
+        "tStart": 17,
+        "tEnd": 20
+      },
+      {
+        "type": "final",
+        "text": "John 50:1 and Psalms 200:1 are invalid references.",
+        "tStart": 22,
+        "tEnd": 25
+      }
+    ],
+    "expected": []
+  },
+  {
+    "id": "hard_negatives_malayalam_gibberish",
+    "category": "malayalam_negative",
+    "description": "Malayalam stretches mis-transcribed as English-looking tokens must yield 0 false triggers",
+    "events": [
+      {
+        "type": "final",
+        "text": "PAPROS VARIEDOVA NAMUKKU NALLORU DIVASAM AANU",
+        "tStart": 1,
+        "tEnd": 4
+      },
+      {
+        "type": "final",
+        "text": "DONA COMMAND THERE BE THE LAD IF IT DIDN'T THINK OF ME I'VE A SIGN IS ON THERE SO",
+        "tStart": 6,
+        "tEnd": 10
+      },
+      {
+        "type": "final",
+        "text": "KARTAVINTE KRIPA NAMMUDE KUDE UNDAKUM",
+        "tStart": 12,
+        "tEnd": 15
+      },
+      {
+        "type": "final",
+        "text": "YES SAID THE BASING THIS AB HAS PULLED THE LIST OF AM",
+        "tStart": 17,
+        "tEnd": 20
+      }
+    ],
+    "expected": []
+  },
+  {
+    "id": "hard_negatives_confusion_traps",
+    "category": "hard_negative",
+    "description": "Confusion-table words in everyday sermon illustrations must NEVER trigger without a valid slot",
+    "events": [
+      {
+        "type": "final",
+        "text": "I dropped my Samsung phone, verse... no, wait, I mean the screen cracked.",
+        "tStart": 1,
+        "tEnd": 4.5
+      },
+      {
+        "type": "final",
+        "text": "Look at my Samsung galaxy, it is worth it for taking notes.",
+        "tStart": 6,
+        "tEnd": 9.5
+      },
+      {
+        "type": "final",
+        "text": "We must pull out the root of bitterness from our hearts.",
+        "tStart": 11,
+        "tEnd": 14
+      },
+      {
+        "type": "final",
+        "text": "As there is grace for today, it is worth every sacrifice.",
+        "tStart": 16,
+        "tEnd": 19
+      },
+      {
+        "type": "final",
+        "text": "Put the car in reverse and drive back home.",
+        "tStart": 21,
+        "tEnd": 24
+      }
+    ],
+    "expected": []
+  },
+  {
+    "id": "dual_pass_p1_p2_fusion",
+    "category": "dual_pass",
+    "description": "Pass-1 hears 'ESTHER', Pass-2 mishears 'As there'; dual-pass fusion keeps Esther 1:2-3",
+    "events": [
+      {
+        "type": "partial",
+        "text": "LET US LOOK AT ESTHER",
+        "tStart": 1,
+        "tEnd": 2.5
+      },
+      {
+        "type": "final",
+        "text": "Let's look at as there",
+        "rawText": "LET US LOOK AT ESTHER",
+        "tStart": 1,
+        "tEnd": 2.5
+      },
+      {
+        "type": "final",
+        "text": "verse 2 and 3 from chapter 1",
+        "rawText": "VERSE TWO AND THREE FROM CHAPTER ONE",
+        "tStart": 3,
+        "tEnd": 5
+      }
+    ],
+    "expected": [
+      "Esther 1:2-3"
+    ]
+  },
+  {
+    "id": "v2_fix_03_jump_down_to_verse",
+    "category": "v2_design_fix",
+    "description": "Design Fix 1: 'Now let us jump down to verse 17' must NOT trigger KW_RANGE on 'to' (DP interval scheduling)",
+    "events": [
+      {
+        "type": "final",
+        "text": "This morning we are studying the book of Revelation.",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Look at chapter 1, verses 6 and 7.",
+        "tStart": 5,
+        "tEnd": 7
+      },
+      {
+        "type": "final",
+        "text": "Now let us jump down to verse 17.",
+        "tStart": 10,
+        "tEnd": 12
+      }
+    ],
+    "expected": [
+      "Revelation 1:6-7",
+      "Revelation 1:17"
+    ]
+  },
+  {
+    "id": "v2_fix_04_chapter_ref_switch_reading",
+    "category": "v2_design_fix",
+    "description": "Design Fix 2: Strongly cued CHAPTER_REF 'Turn to John chapter 3' switches anchor from Psalms 23 for reading follower",
+    "events": [
+      {
+        "type": "final",
+        "text": "Please open your Bibles to Psalm 23.",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "He maketh me to lie down in green pastures, he leadeth me beside the still waters.",
+        "tStart": 8,
+        "tEnd": 12
+      },
+      {
+        "type": "final",
+        "text": "Now turn to John chapter 3.",
+        "tStart": 16,
+        "tEnd": 18
+      },
+      {
+        "type": "final",
+        "text": "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish.",
+        "tStart": 20,
+        "tEnd": 25
+      }
+    ],
+    "expected": [
+      "Psalms 23:2",
+      "John 3:16"
+    ]
+  },
+  {
+    "id": "v2_fix_02_provisional_never_blocks_final",
+    "category": "v2_design_fix",
+    "description": "Design Fix 3: Pass-1 provisional goes to separate list and never suppresses Pass-2 final",
+    "events": [
+      {
+        "type": "partial",
+        "text": "COLOSSIANS CHAPTER THREE VERSE TWENTY THREE",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Colossians chapter 3 verse 23",
+        "rawText": "COLOSSIANS CHAPTER THREE VERSE TWENTY THREE",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "partial",
+        "text": "SECOND TIMOTHY CHAPTER THREE VERSE SIXTEEN",
+        "tStart": 6,
+        "tEnd": 8
+      },
+      {
+        "type": "final",
+        "text": "2 Timothy chapter 3 verse 16",
+        "rawText": "SECOND TIMOTHY CHAPTER THREE VERSE SIXTEEN",
+        "tStart": 6,
+        "tEnd": 8
+      }
+    ],
+    "expected": [
+      "Colossians 3:23",
+      "2 Timothy 3:16"
+    ]
+  },
+  {
+    "id": "live_psalm119_session_2026_12_07",
+    "category": "live_regression",
+    "description": "Live session 2026-12-07T15-19-47: 'the Psalms' -> 'Sam's hundred and nineteen seconds' -> 'Verses 27 to 37.'",
+    "events": [
+      {
+        "type": "final",
+        "text": "It's the Psalms that David wrote",
+        "tStart": 11.14,
+        "tEnd": 11.14
+      },
+      {
+        "type": "final",
+        "text": "Um Sam's hundred and nineteen seconds",
+        "tStart": 13.937,
+        "tEnd": 13.937
+      },
+      {
+        "type": "final",
+        "text": "Verses 27 to 37.",
+        "tStart": 18.531,
+        "tEnd": 18.531
+      },
+      {
+        "type": "final",
+        "text": "GTI key. Well, that wasn't great. I said Sam's 119.",
+        "tStart": 35.14,
+        "tEnd": 35.14
+      }
+    ],
+    "expected": [
+      "Psalms 119:27-37"
+    ]
+  },
+  {
+    "id": "hundreds_psalm_119_150_176",
+    "category": "numbers_and_confusions",
+    "description": "Positive: 'a hundred nineteen', 'one nineteen', 'hundred and fifty', and verse 176",
+    "events": [
+      {
+        "type": "final",
+        "text": "Sam's a hundred nineteen",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Look at verse hundred and seventy six.",
+        "tStart": 5,
+        "tEnd": 7
+      },
+      {
+        "type": "final",
+        "text": "Turn to Psalm one nineteen verse 105.",
+        "tStart": 12,
+        "tEnd": 15
+      },
+      {
+        "type": "final",
+        "text": "Let us read Psalms hundred and fifty verse 6.",
+        "tStart": 20,
+        "tEnd": 23
+      }
+    ],
+    "expected": [
+      "Psalms 119:176",
+      "Psalms 119:105",
+      "Psalms 150:6"
+    ]
+  },
+  {
+    "id": "hard_neg_sams_units_and_duration",
+    "category": "hard_negative",
+    "description": "Negative: 'Sam's 3 kids', 'Sam's 119 dollars', and 'in 30 seconds' must NOT set context or emit",
+    "events": [
+      {
+        "type": "final",
+        "text": "Sam's 3 kids came to the picnic yesterday.",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "That jacket cost Sam's 119 dollars at the mall.",
+        "tStart": 18,
+        "tEnd": 20
+      },
+      {
+        "type": "final",
+        "text": "We will start the service in 30 seconds.",
+        "tStart": 35,
+        "tEnd": 37
+      }
+    ],
+    "expected": []
+  },
+  {
+    "id": "live_ruth_psalm23_session_2026_12_07",
+    "category": "live_regression",
+    "description": "Live session 2026-12-07T15-37-43: book of Ruth (Sam has 105 kids rejected) -> Ruth 1:7-9 -> Twenty-third Psalms verse 1 and 2 -> Psalms 23:1-2",
+    "events": [
+      {
+        "type": "final",
+        "text": "Today we'll be talking about the book of Ruth where Sam has 105 kids.",
+        "tStart": 8.344,
+        "tEnd": 8.344
+      },
+      {
+        "type": "final",
+        "text": "Um",
+        "tStart": 9.547,
+        "tEnd": 9.547
+      },
+      {
+        "type": "final",
+        "text": "If we look at Ruth chapter one and in",
+        "tStart": 15.547,
+        "tEnd": 15.547
+      },
+      {
+        "type": "final",
+        "text": "in verse 7 to 9 they'll say",
+        "tStart": 18.156,
+        "tEnd": 18.156
+      },
+      {
+        "type": "final",
+        "text": "But in 119 Samson",
+        "tStart": 54.75,
+        "tEnd": 54.75
+      },
+      {
+        "type": "final",
+        "text": "Twenty-third Psalms you can see in verse one and two.",
+        "tStart": 73.547,
+        "tEnd": 73.547
+      }
+    ],
+    "expected": [
+      "Ruth 1:7-9",
+      "Psalms 23:1-2"
+    ]
+  },
+  {
+    "id": "ordinal_chapter_of_book_variants",
+    "category": "ordinal_book",
+    "description": "Ordinal + [chapter of]? + Book: 23rd Psalm, first chapter of Ruth, third chapter of John, and first John chapter 1",
+    "events": [
+      {
+        "type": "final",
+        "text": "Read the 23rd Psalm verse 4.",
+        "tStart": 1,
+        "tEnd": 3
+      },
+      {
+        "type": "final",
+        "text": "Look at the first chapter of Ruth verse 16.",
+        "tStart": 8,
+        "tEnd": 10
+      },
+      {
+        "type": "final",
+        "text": "Turn to the third chapter of John.",
+        "tStart": 15,
+        "tEnd": 17
+      },
+      {
+        "type": "final",
+        "text": "Verse 16.",
+        "tStart": 19,
+        "tEnd": 20
+      },
+      {
+        "type": "final",
+        "text": "Now first John chapter 1 verse 9.",
+        "tStart": 26,
+        "tEnd": 28
+      }
+    ],
+    "expected": [
+      "Psalms 23:4",
+      "Ruth 1:16",
+      "John 3:16",
+      "1 John 1:9"
+    ]
+  },
+  {
+    "id": "hard_neg_samson_pillars",
+    "category": "hard_negative",
+    "description": "Samson is a real biblical name (neverPromote): must NOT trigger Psalms",
+    "events": [
+      {
+        "type": "final",
+        "text": "Samson pulled down the pillars of the temple.",
+        "tStart": 1,
+        "tEnd": 3
+      }
+    ],
+    "expected": []
+  },
+  {
+    "id": "samson_in_judges_16",
+    "category": "book_disambiguation",
+    "description": "Story of Samson in Judges 16 must resolve to Judges 16:28, never Psalms",
+    "events": [
+      {
+        "type": "final",
+        "text": "Let us read the story of Samson in Judges 16.",
+        "tStart": 12,
+        "tEnd": 14
+      },
+      {
+        "type": "final",
+        "text": "Look at verse 28.",
+        "tStart": 16,
+        "tEnd": 18
+      }
+    ],
+    "expected": [
+      "Judges 16:28"
+    ]
+  },
+  {
+    "id": "bilingual_ml_en_ml_switch",
+    "category": "bilingual_switching",
+    "description": "Open Item #2: Malayalam -> English reference -> Malayalam gibberish switch with rolling 9s englishness",
+    "events": [
+      {
+        "type": "final",
+        "text": "PAPROS VARIEDOVA NAMUKKU NALLORU DIVASAM AANU",
+        "tStart": 1,
+        "tEnd": 4
+      },
+      {
+        "type": "final",
+        "text": "KARTAVINTE KRIPA NAMMUDE KUDE UNDAKUM",
+        "tStart": 5,
+        "tEnd": 8
+      },
+      {
+        "type": "final",
+        "text": "Turn to Psalm 23 verse 1.",
+        "tStart": 9,
+        "tEnd": 11
+      },
+      {
+        "type": "final",
+        "text": "Look at verse 4.",
+        "tStart": 13,
+        "tEnd": 14.5
+      },
+      {
+        "type": "final",
+        "text": "ATHUKONDU SAHODARANGALE NINGAL SUKSHIKKANAM SAMAYAM NALLATHU",
+        "tStart": 16,
+        "tEnd": 19
+      }
+    ],
+    "expected": [
+      "Psalms 23:1",
+      "Psalms 23:4"
+    ]
+  },
+  {
+    "id": "bilingual_en_to_ml_short_fragment",
+    "category": "malayalam_negative",
+    "description": "Open Item #2: Short Malayalam fragment inside Malayalam run stays suppressed by rolling 9s englishness",
+    "events": [
+      {
+        "type": "final",
+        "text": "ENTE DAIVAME NEE ENNE KAIVIDARUTHE",
+        "tStart": 1,
+        "tEnd": 4
+      },
+      {
+        "type": "final",
+        "text": "SAMAYAM NALLATHU",
+        "tStart": 6,
+        "tEnd": 7.5
+      },
+      {
+        "type": "final",
+        "text": "PARISHUDHATHMAVINTE SHAKTHI NAMMIL VYAPARIKKUNNU",
+        "tStart": 9,
+        "tEnd": 12
+      }
+    ],
+    "expected": []
+  }
+]

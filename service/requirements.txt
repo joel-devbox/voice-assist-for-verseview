@@ -1,0 +1,5 @@
+# Minimal CPU-only offline ASR + Windows audio capture dependencies (exact pins)
+sherpa-onnx==2.0.3
+numpy==2.5.5
+sounddevice==0.5.6
+pyaudiowpatch==0.2.12.9

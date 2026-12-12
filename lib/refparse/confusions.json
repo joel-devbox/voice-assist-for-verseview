@@ -1,0 +1,403 @@
+{
+  "books": {
+    "as there": {
+      "target": "Esther",
+      "bookNum": 17,
+      "weight": 0.68,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "is there": {
+      "target": "Esther",
+      "bookNum": 17,
+      "weight": 0.64,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "easter": {
+      "target": "Esther",
+      "bookNum": 17,
+      "weight": 0.72,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "sams": {
+      "target": "Psalms",
+      "bookNum": 19,
+      "weight": 0.88,
+      "sessions": [
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": false,
+      "latent": false
+    },
+    "sam's": {
+      "target": "Psalms",
+      "bookNum": 19,
+      "weight": 0.88,
+      "sessions": [
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": false,
+      "latent": false
+    },
+    "salms": {
+      "target": "Psalms",
+      "bookNum": 19,
+      "weight": 0.9,
+      "sessions": [
+        "s1",
+        "s2"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "samsung": {
+      "target": "Psalms",
+      "bookNum": 19,
+      "weight": 0.72,
+      "sessions": [
+        "s1",
+        "s2"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "samson": {
+      "target": "Psalms",
+      "bookNum": 19,
+      "weight": 0.58,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true,
+      "neverPromote": true
+    },
+    "salmate": {
+      "target": "Psalms",
+      "bookNum": 19,
+      "weight": 0.8,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "some": {
+      "target": "Psalms",
+      "bookNum": 19,
+      "weight": 0.58,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "root": {
+      "target": "Ruth",
+      "bookNum": 8,
+      "weight": 0.72,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "havocoat": {
+      "target": "Habakkuk",
+      "bookNum": 35,
+      "weight": 0.85,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "ecclesiastics": {
+      "target": "Ecclesiastes",
+      "bookNum": 21,
+      "weight": 0.88,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "generonomy": {
+      "target": "Deuteronomy",
+      "bookNum": 5,
+      "weight": 0.85,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "generatomy": {
+      "target": "Deuteronomy",
+      "bookNum": 5,
+      "weight": 0.85,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "vessalomians": {
+      "target": "1 Thessalonians",
+      "bookNum": 52,
+      "weight": 0.86,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true,
+      "requiresOrd": 1
+    },
+    "korinthians": {
+      "target": "1 Corinthians",
+      "bookNum": 46,
+      "weight": 0.88,
+      "sessions": [
+        "s1",
+        "s2"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": true,
+      "latent": true,
+      "familyBase": "corinthians"
+    },
+    "filipians": {
+      "target": "Philippians",
+      "bookNum": 50,
+      "weight": 0.9,
+      "sessions": [
+        "s1",
+        "s2"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "jane's": {
+      "target": "James",
+      "bookNum": 59,
+      "weight": 0.7,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "jan": {
+      "target": "John",
+      "bookNum": 43,
+      "weight": 0.68,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    },
+    "sir john": {
+      "target": "3 John",
+      "bookNum": 64,
+      "weight": 0.82,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true,
+      "latent": true
+    }
+  },
+  "keywords": {
+    "worth": {
+      "target": "verse",
+      "tag": "KW_VERSE",
+      "weight": 0.8,
+      "sessions": [
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": true
+    },
+    "worst": {
+      "target": "verse",
+      "tag": "KW_VERSE",
+      "weight": 0.8,
+      "sessions": [
+        "s1",
+        "s2"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": true
+    },
+    "worse": {
+      "target": "verse",
+      "tag": "KW_VERSE",
+      "weight": 0.8,
+      "sessions": [
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "speakers": [
+        "spk1",
+        "spk2"
+      ],
+      "provisional": false,
+      "requiresSlot": true
+    },
+    "inverse": {
+      "target": "verse",
+      "tag": "KW_VERSE",
+      "weight": 0.85,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true
+    },
+    "vers": {
+      "target": "verse",
+      "tag": "KW_VERSE",
+      "weight": 0.92,
+      "sessions": [
+        "s1",
+        "s2"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": false,
+      "requiresSlot": true
+    },
+    "reverse": {
+      "target": "verse",
+      "tag": "KW_VERSE",
+      "weight": 0.65,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "provisional": true,
+      "requiresSlot": true
+    }
+  }
+}

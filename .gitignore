@@ -1,0 +1,34 @@
+# Secrets & environment
+.env*
+
+# Dependencies & runtime binaries
+node_modules/
+whisper/
+models/
+*.onnx
+__pycache__/
+*.pyc
+
+# Bible DBs (licence check pending on municode.db)
+data/
+
+# Audio & video captures
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.opus
+*.aac
+*.webm
+*.mp4
+
+# Live session transcripts & benchmark run outputs
+*.jsonl
+*.log
+
+# Packaging & build outputs
+VoiceAssist.exe
+dist/
+packaging/staging/
+packaging/cache/

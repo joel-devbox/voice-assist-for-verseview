@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "examples": [
+    {
+      "id": "explicit_john_3_16",
+      "category": "Explicit References",
+      "phrase": "Turn to John chapter 3 verse 16",
+      "steps": [
+        { "text": "Turn to John chapter 3 verse 16", "tSec": 1 }
+      ],
+      "expected": ["John 3:16"],
+      "note": "Clear full reference with cue — highest confidence (qualifies for Auto-Present >= 80%)."
+    },
+    {
+      "id": "explicit_romans_8_28",
+      "category": "Explicit References",
+      "phrase": "Romans chapter 8 verse 28",
+      "steps": [
+        { "text": "Romans chapter 8 verse 28", "tSec": 1 }
+      ],
+      "expected": ["Romans 8:28"],
+      "note": "Direct book + chapter + verse without needing a cue phrase."
+    },
+    {
+      "id": "explicit_single_chapter_jude",
+      "category": "Explicit References",
+      "phrase": "Jude verse 3",
+      "steps": [
+        { "text": "Jude verse 3", "tSec": 1 }
+      ],
+      "expected": ["Jude 1:3"],
+      "note": "Single-chapter books (Obadiah, Philemon, 2 John, 3 John, Jude) automatically resolve to chapter 1."
+    },
+    {
+      "id": "range_john_3_16_18",
+      "category": "Ranges & Lists",
+      "phrase": "Turn to John chapter 3 verse 16 to 18",
+      "steps": [
+        { "text": "Turn to John chapter 3 verse 16 to 18", "tSec": 1 }
+      ],
+      "expected": ["John 3:16-18"],
+      "note": "Creates one card with clickable tiles (v.16, v.17, v.18) and < / > step buttons."
+    },
+    {
+      "id": "range_1cor_13_4_7",
+      "category": "Ranges & Lists",
+      "phrase": "First Corinthians 13 verses 4 through 7",
+      "steps": [
+        { "text": "First Corinthians 13 verses 4 through 7", "tSec": 1 }
+      ],
+      "expected": ["1 Corinthians 13:4-7"],
+      "note": "Supports 'to', 'through', and 'and' for consecutive ranges."
+    },
+    {
+      "id": "range_consecutive_list",
+      "category": "Ranges & Lists",
+      "phrase": "Psalm 23 verses 4, 5 and 6",
+      "steps": [
+        { "text": "Psalm 23 verses 4, 5 and 6", "tSec": 1 }
+      ],
+      "expected": ["Psalm 23:4-6"],
+      "note": "Consecutive verse lists collapse into a single interactive range card."
+    },
+    {
+      "id": "range_continuation_after_pause",
+      "category": "Ranges & Lists",
+      "phrase": "John 3:16 … (pause) … to 18",
+      "steps": [
+        { "text": "John 3:16", "tSec": 1 },
+        { "text": "to 18", "tSec": 3 }
+      ],
+      "expected": ["John 3:16", "John 3:16-18"],
+      "note": "Upgrades the recently emitted card in place when the speaker adds a range after a pause."
+    },
+    {
+      "id": "ordinal_23rd_psalm",
+      "category": "Ordinals & Inverted",
+      "phrase": "The 23rd Psalm verse 1",
+      "steps": [
+        { "text": "The 23rd Psalm verse 1", "tSec": 1 }
+      ],
+      "expected": ["Psalm 23:1"],
+      "note": "Ordinal + book forms resolve cleanly to chapter + verse."
+    },
+    {
+      "id": "inverted_esther",
+      "category": "Ordinals & Inverted",
+      "phrase": "Look at Esther verse 2 and 3 from chapter 1",
+      "steps": [
+        { "text": "Look at Esther verse 2 and 3 from chapter 1", "tSec": 1 }
+      ],
+      "expected": ["Esther 1:2-3"],
+      "note": "Handles verse-before-chapter phrasing."
+    },
+    {
+      "id": "split_context_john",
+      "category": "Split & Context",
+      "phrase": "Turn to the book of John … chapter 3 … verse 16",
+      "steps": [
+        { "text": "Turn to the book of John", "tSec": 1 },
+        { "text": "chapter 3", "tSec": 3 },
+        { "text": "verse 16", "tSec": 5 }
+      ],
+      "expected": ["John 3:16"],
+      "note": "Stitches split phrases across natural sermon pauses."
+    },
+    {
+      "id": "chapter_then_bare_verse",
+      "category": "Split & Context",
+      "phrase": "Turn to Psalm 23 … verse 4",
+      "steps": [
+        { "text": "Turn to Psalm 23", "tSec": 1 },
+        { "text": "verse 4", "tSec": 4 }
+      ],
+      "expected": ["Psalm 23:4"],
+      "note": "Chapter-only mention sets the context anchor; bare 'verse N' resolves to it."
+    },
+    {
+      "id": "nav_next_verse",
+      "category": "Voice Navigation",
+      "phrase": "next verse (after Psalm 23:1)",
+      "steps": [
+        { "text": "Turn to Psalm 23 verse 1", "tSec": 1 },
+        { "text": "next verse", "tSec": 5 }
+      ],
+      "expected": ["Psalm 23:1", "Psalm 23:2"],
+      "note": "Steps forward +1 verse in the active chapter."
+    },
+    {
+      "id": "nav_previous_verse",
+      "category": "Voice Navigation",
+      "phrase": "previous verse (after Psalm 23:4)",
+      "steps": [
+        { "text": "Turn to Psalm 23 verse 4", "tSec": 1 },
+        { "text": "previous verse", "tSec": 5 }
+      ],
+      "expected": ["Psalm 23:4", "Psalm 23:3"],
+      "note": "Steps back -1 verse in the active chapter."
+    },
+    {
+      "id": "aside_preserves_anchor",
+      "category": "Split & Context",
+      "phrase": "Psalm 23:1 → brief aside Exodus 20:3 → verse 4",
+      "steps": [
+        { "text": "Turn to Psalm 23 verse 1", "tSec": 1 },
+        { "text": "We also read in Exodus chapter 20 verse 3", "tSec": 6 },
+        { "text": "Now look at verse 4", "tSec": 11 }
+      ],
+      "expected": ["Psalm 23:1", "Exodus 20:3", "Psalm 23:4"],
+      "note": "A brief side cross-reference does not overwrite your main sermon chapter."
+    },
+    {
+      "id": "non_trigger_bare_next",
+      "category": "Non-Triggers (Ignored)",
+      "phrase": "Next week we will meet at 3:15",
+      "steps": [
+        { "text": "Turn to Psalm 23 verse 1", "tSec": 1 },
+        { "text": "Next week we will meet at 3:15", "tSec": 5 }
+      ],
+      "expected": ["Psalm 23:1"],
+      "note": "Bare 'next' and clock times ('at 3:15') are safely ignored."
+    },
+    {
+      "id": "non_trigger_ambiguous_name",
+      "category": "Non-Triggers (Ignored)",
+      "phrase": "Mark scored 22 points and James arrived at 4:30",
+      "steps": [
+        { "text": "Mark scored 22 points and James arrived at 4:30", "tSec": 1 }
+      ],
+      "expected": [],
+      "note": "Ordinary names and numbers without Bible structure do not false-trigger."
+    },
+    {
+      "id": "malayalam_typed_john",
+      "category": "Malayalam (Typed Text)",
+      "phrase": "യോഹന്നാൻ 3:16",
+      "steps": [
+        { "text": "യോഹന്നാൻ 3:16", "tSec": 1 }
+      ],
+      "expected": ["John 3:16"],
+      "note": "Supported in the manual Detect box (spoken Malayalam ASR is planned for v2)."
+    }
+  ]
+}

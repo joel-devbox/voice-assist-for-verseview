@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to **Voice Assist for VerseVIEW** are documented here.
+
+## [1.0.0-rc.2] - Unreleased (Pre-Release)
+### Changed since rc.1
+- All launchers, scripts and the native launcher use the **Voice Assist** name (`VoiceAssist.exe`, `Install/Start/Stop/Uninstall Voice Assist.bat`).
+- Per-user data folder renamed to `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\`. An existing `VerseVIEWListener` folder is moved across automatically on first launch, so models are not downloaded again.
+- Public CI leak check now uses only generic patterns (secret formats, banned file types, file size).
+
+### Added
+- **RefParse v2** rolling slot-filling Bible reference decoder as the default release parser (`VV_RELEASE=1 -> parser=v2`), with `v1` kept behind `VV_PARSER=v1` for one release.
+- **Native Windows launcher (`VoiceAssist.exe`)** replacing VBScript: zero console window, single-instance Mutex, Windows Job Object process cleanup, embedded icon.
+- **Self-contained per-user Inno Setup installer (`Setup.exe`)** & Portable ZIP + `SHA256SUMS.txt`: bundles SHA-256-verified portable Node.js v22.14.0, embedded Python 3.12.10, and hash-checked wheels (`pip --require-hashes`); no admin rights or winget required.
+- **Unified AudioSource abstraction** (`service/audio_sources.py`): Windows WASAPI-only Mic/Line-In capture (with native stereo support & 12× adaptive AGC for quiet laptop mics) + **Windows WASAPI Loopback** (no mic needed, live default-output rebind) + WAV file replay.
+- **Automatic VerseVIEW language sync:** Reads your configured Primary and Secondary Bible versions directly from VerseVIEW 10/11 (`config.json` & `version.json`).
+- **Live transcript display & WebVTT/SRT export** with final-only verse markers and 100% word preservation.
+- **Supportability UI:** "Wrong verse" / "Missed" feedback buttons, one-click **Export Logs** (`.zip`, zero audio), visible Pass-1-only and non-English/Malayalam speech status badges, **About** modal with third-party licences, and **Check for Updates** link.
+- **Localhost hardening:** Strict `Host` / `Origin` / `X-VV-Session-Token` validation and strict JSON Schema validation for Python↔Node↔UI IPC.

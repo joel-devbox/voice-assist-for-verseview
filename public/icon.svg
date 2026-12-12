@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded app tile -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="3"/>
+  <!-- Open Bible pages -->
+  <path d="M26 78 C26 72, 42 68, 64 76 C86 68, 102 72, 102 78 L102 98 C102 92, 86 88, 64 96 C42 88, 26 92, 26 98 Z" fill="#f8fafc" fill-opacity="0.95"/>
+  <path d="M64 76 L64 96" stroke="#1e3a8a" stroke-width="3" stroke-linecap="round"/>
+  <!-- Subtle soundwaves rising above the open Bible -->
+  <path d="M44 52 C44 40, 84 40, 84 52" fill="none" stroke="url(#accent)" stroke-width="5.5" stroke-linecap="round" stroke-opacity="0.55"/>
+  <path d="M52 60 C52 52, 76 52, 76 60" fill="none" stroke="url(#accent)" stroke-width="5.5" stroke-linecap="round" stroke-opacity="0.85"/>
+  <!-- Minimalist microphone capsule dot -->
+  <rect x="59" y="24" width="10" height="18" rx="5" fill="url(#accent)"/>
+</svg>

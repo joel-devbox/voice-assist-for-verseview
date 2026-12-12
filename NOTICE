@@ -1,0 +1,10 @@
+Voice Assist for VerseVIEW
+Copyright 2026 Joel James (https://github.com/joel-devbox)
+
+This product includes software developed by Joel James (joel-devbox).
+Any redistribution or derivative work under the Apache License 2.0 must
+retain this NOTICE file and mark any modified files accordingly.
+
+Third-party runtime models (downloaded separately on setup, not bundled):
+- sherpa-onnx & sherpa-onnx-streaming-zipformer-en-2023-06-26 (Apache-2.0)
+- sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8 (CC-BY-4.0)

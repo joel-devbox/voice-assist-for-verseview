@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Assist for VerseVIEW</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="alternate icon" href="app-icon.ico" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="vvStatusDot"></span>
+      <h1>Voice Assist for VerseVIEW</h1>
+      <span class="badge" id="vvStatusText">Not tested</span>
+    </div>
+    <div class="conn-controls">
+      <label title="IP address of the PC running VerseVIEW 11 (127.0.0.1 = this PC)">Host <input id="vvHost" type="text" value="127.0.0.1" /></label>
+      <label title="VerseVIEW 11 Remote HTTP port (default 50010)">Port <input id="vvPort" type="number" value="50010" /></label>
+      <label title="4-digit VerseVIEW Remote PIN (auto-loaded from VerseVIEW settings)">PIN <input id="vvPin" type="password" placeholder="4-digit" maxlength="4" /></label>
+      <button id="testConnBtn" class="btn secondary" title="Verify connection and PIN with VerseVIEW 11 Remote">Test VerseVIEW</button>
+      <button id="helpBtn" class="btn small secondary" title="Voice command cheat sheet, keyboard shortcuts, and first-run tour">? Help</button>
+      <button id="aboutBtn" class="btn small secondary" title="Version, licences, third-party attributions, and Check for Updates">About</button>
+      <button id="quitAppBtn" class="btn small secondary" style="color:#fca5a5;border:1px solid #7f1d1d;" title="Shut down the local offline server and release the microphone completely">Quit</button>
+    </div>
+  </header>
+
+  <section class="controls-bar">
+    <div class="control-group">
+      <button id="listenBtn" class="btn primary" title="Start or stop live offline microphone listening (takes ~12-15s on first start to load speech models)">Start Listening</button>
+      <select id="audioDevice" title="Select the microphone or soundboard line-in to listen to">
+        <option value="default">Default Audio Input</option>
+      </select>
+      <button id="refreshDevicesBtn" class="btn small secondary" title="Re-scan Windows microphones (use after plugging in a USB mic or audio interface)">Refresh</button>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;" title="Live microphone status and input volume meter">
+        <span class="badge" id="micStatusBadge" style="min-width:82px;text-align:center;">Mic: Off</span>
+        <div style="width:84px;height:10px;background:#1e293b;border:1px solid #334155;border-radius:5px;overflow:hidden;">
+          <div id="vuBar" style="width:0%;height:100%;background:#22c55e;transition:width 100ms linear;"></div>
+        </div>
+        <span class="badge" id="engineBadge" title="Active offline speech recognition engine">Two-Pass Offline</span>
+        <span class="badge" id="pass1OnlyBadge" style="display:none;color:#fcd34d;border-color:#78350f;" title="Running Pass-1 only (Pass-2 refiner unavailable or skipped on this utterance)">Pass-1 only</span>
+        <span class="badge" id="nonEngBadge" style="display:none;color:#93c5fd;border-color:#1e3a8a;" title="Non-English / Malayalam speech detected — waiting for English Bible references">Malayalam / non-English speech — listening for English references</span>
+        <span class="badge" id="powerWarnBadge" style="display:none;color:#fcd34d;border-color:#78350f;" title="Laptop is on battery or power saver; plug in AC power for lowest CPU latency"></span>
+      </div>
+    </div>
+
+    <div class="control-group">
+      <label class="toggle" title="Show fast greyed-out operator preview cards before Pass-2 confirms (preview only — never projects to VerseVIEW until confirmed)">
+        <input type="checkbox" id="speculativePreviewToggle" checked />
+        <span>Live Preview</span>
+      </label>
+      <label class="toggle" title="Automatically detect verses when the speaker reads scripture aloud in the active chapter without saying the verse number">
+        <input type="checkbox" id="followReadingToggle" checked />
+        <span>Follow Reading</span>
+      </label>
+      <label class="toggle" title="Automatically project high-confidence (>=80%) confirmed verses straight to VerseVIEW 11 without clicking Present">
+        <input type="checkbox" id="autoPresentToggle" />
+        <span>Auto-Present (&ge;80%)</span>
+      </label>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <section class="panel left-panel">
+      <div class="panel-header">
+        <h2>Transcript</h2>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="missedRefBtn" class="btn small secondary" style="padding:3px 7px;color:#94a3b8;" title="Report a missed Bible reference (logs timestamp to feedback.jsonl, no audio)">&#9873;</button>
+          <select id="exportMenu" class="btn small secondary" style="padding:4px 8px;cursor:pointer;" title="Export transcript subtitles (VTT/SRT) or diagnostic logs (.zip, no audio)">
+            <option value="">Export &#9662;</option>
+            <option value="vtt">Subtitles (.vtt)</option>
+            <option value="srt">Subtitles (.srt)</option>
+            <option value="logs">Diagnostic Logs (.zip)</option>
+          </select>
+          <button id="clearTranscriptBtn" class="btn small secondary">Clear</button>
+        </div>
+      </div>
+
+      <div class="test-bar">
+        <input id="manualInput" type="text" placeholder="Type to test Context Engine v2: e.g. Turn to the book of John, he says in 1:10, or Sam's 23 verse 1" title="Manual test input: type any phrase or verse reference to test detection without using the microphone" />
+        <button id="manualParseBtn" class="btn secondary" title="Run the typed test phrase through the Bible reference detector (no microphone needed)">Detect</button>
+      </div>
+
+      <div id="interimLine" class="interim-line" style="color:#94a3b8;font-style:italic;">Idle. Select an audio input and click "Start Listening" (100% offline, native capture).</div>
+      <div id="transcriptLog" class="transcript-log"></div>
+
+      <div class="remote-bar">
+        <span>VerseVIEW Screen:</span>
+        <button class="btn small secondary" data-ctrl="prev" title="Move to the previous verse on the VerseVIEW projection screen">Prev Verse</button>
+        <button class="btn small secondary" data-ctrl="next" title="Move to the next verse on the VerseVIEW projection screen">Next Verse</button>
+        <button class="btn small secondary" data-ctrl="blank" title="Blank / hide the VerseVIEW projection screen">Blank</button>
+        <button class="btn small secondary" data-ctrl="logo" title="Show the church logo on the VerseVIEW projection screen">Logo</button>
+        <button class="btn small secondary" data-ctrl="theme" title="Show the background theme on the VerseVIEW projection screen">Theme</button>
+      </div>
+    </section>
+
+    <section class="panel right-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Detected Verses <small>(Ctrl+1/2/3 to present top 3)</small></h2>
+          <div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="badge" id="contextBadge">Context: None</span>
+            <button id="pinContextBtn" class="btn small secondary" style="display:none;padding:2px 8px;font-size:11px;" title="Pin current book/chapter as main sermon anchor so side cross-references don't overwrite it">Pin Anchor</button>
+            <button id="prevContextBtn" class="btn small secondary" style="display:none;padding:2px 8px;font-size:11px;color:#fcd34d;border-color:#78350f;" title="Snap back to previous sermon book/chapter"></button>
+            <button id="clearContextBtn" class="btn small secondary" style="padding:2px 7px;font-size:11px;" title="Clear the active sermon book and chapter context">Reset</button>
+          </div>
+        </div>
+        <button id="clearVersesBtn" class="btn small secondary">Clear</button>
+      </div>
+      <div id="verseQueue" class="verse-queue">
+        <div class="empty-state">
+          No verses detected yet. Speak a reference (e.g. "Turn to the book of John ... chapter 3 ... verse 16") or read aloud from the active chapter.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="aboutModal" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,0.75);z-index:999;align-items:center;justify-content:center;">
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;max-width:520px;width:92%;padding:20px;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:18px;">Voice Assist for VerseVIEW</h2>
+        <button id="closeAboutBtn" class="btn small secondary">Close</button>
+      </div>
+      <div id="aboutMeta" style="font-size:13px;line-height:1.6;color:#cbd5e1;margin-bottom:12px;"></div>
+      <div style="font-size:12px;line-height:1.55;color:#94a3b8;background:#020617;border:1px solid #1e293b;border-radius:8px;padding:10px;margin-bottom:14px;">
+        <div><strong>Author:</strong> Joel James (joel-devbox) &middot; <strong>License:</strong> Apache-2.0</div>
+        <div style="margin-top:6px;"><strong>Third-party offline models (downloaded separately):</strong></div>
+        <div>&bull; <code>sherpa-onnx</code> &amp; Zipformer EN &mdash; Apache License 2.0</div>
+        <div>&bull; NVIDIA Parakeet-TDT 0.6B v2 &mdash; CC-BY-4.0 Attribution</div>
+        <div style="margin-top:6px;">Independent open-source companion tool; not officially affiliated with VerseVIEW. 100% offline; zero background network calls.</div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <label class="toggle" style="font-size:12.5px;color:#cbd5e1;" title="Developer diagnostics: show rejected reference hypotheses under transcript lines and internal template names on verse cards">
+          <input type="checkbox" id="whyNotToggle" />
+          <span>Show diagnostics (&ldquo;Why not?&rdquo;)</span>
+        </label>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+        <button id="aboutExportLogsBtn" class="btn small secondary">Export Logs (.zip, no audio)</button>
+        <a id="checkUpdatesLink" href="https://github.com/joel-devbox/voice-assist-for-verseview/releases" target="_blank" rel="noopener noreferrer" class="btn small primary" style="text-decoration:none;">Check for Updates</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="helpModal" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,0.78);z-index:1000;align-items:center;justify-content:center;">
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;max-width:740px;width:94%;max-height:86vh;overflow-y:auto;padding:20px;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.65);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;">
+        <h2 style="margin:0;font-size:18px;">Voice Assist Help &amp; Cheat Sheet</h2>
+        <div style="display:flex;gap:8px;">
+          <button id="replayTourBtn" class="btn small secondary">Replay First-Run Tour</button>
+          <button id="closeHelpBtn" class="btn small secondary">Close</button>
+        </div>
+      </div>
+      <div style="font-size:12.5px;line-height:1.55;background:#020617;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;margin-bottom:12px;color:#cbd5e1;">
+        <strong>Auto-Present (&ge;80%):</strong> Only <em>confirmed</em> Pass-2 matches scoring &ge; 80% project automatically. Outlined <em>provisional</em> preview cards never reach the VerseVIEW screen.<br />
+        <strong>Keyboard Shortcuts:</strong> <code>Ctrl+1</code> / <code>Ctrl+2</code> / <code>Ctrl+3</code> present the top 3 confirmed cards &middot; <code>&larr;</code> / <code>&rarr;</code> step through verse tiles on the top range card.
+      </div>
+      <div id="helpExamplesBody" style="font-size:12.5px;line-height:1.5;color:#cbd5e1;">Loading verified voice examples...</div>
+    </div>
+  </div>
+
+  <div id="tourOverlay" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,0.72);z-index:1010;align-items:center;justify-content:center;">
+    <div style="background:#0f172a;border:2px solid #3b82f6;border-radius:12px;max-width:460px;width:92%;padding:18px 20px;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.7);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <span id="tourStepBadge" class="badge" style="color:#93c5fd;border-color:#1e40af;">Step 1 of 5</span>
+        <button id="tourSkipBtn" class="btn small secondary">Skip Tour</button>
+      </div>
+      <h3 id="tourTitle" style="margin:4px 0 8px 0;font-size:16px;color:#f8fafc;"></h3>
+      <p id="tourBody" style="margin:0 0 14px 0;font-size:13px;line-height:1.55;color:#cbd5e1;"></p>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <button id="tourPrevBtn" class="btn small secondary">Back</button>
+        <button id="tourNextBtn" class="btn small primary">Next</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="transcriptDisplay.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

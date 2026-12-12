@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://verseview-listener.local/schemas/python-to-node.schema.json",
+  "title": "Python ASR Worker to Node Event Protocol",
+  "protocolVersion": "1.0",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocolVersion", "model"],
+      "properties": {
+        "type": { "const": "warm" },
+        "protocolVersion": { "type": "string" },
+        "model": { "type": "string" },
+        "power": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocolVersion", "device", "model"],
+      "properties": {
+        "type": { "const": "ready" },
+        "protocolVersion": { "type": "string" },
+        "device": { "type": "string" },
+        "sourceType": { "type": ["string", "null"] },
+        "sourceLabel": { "type": ["string", "null"] },
+        "model": { "type": "string" },
+        "power": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "rms"],
+      "properties": {
+        "type": { "const": "level" },
+        "rms": { "type": "number" },
+        "audioHealth": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text", "tAudio"],
+      "properties": {
+        "type": { "const": "partial" },
+        "text": { "type": "string" },
+        "tAudio": { "type": "number" },
+        "tWall": { "type": "number" },
+        "tSpeechEnd": { "type": "number" },
+        "tWallElapsed": { "type": "number" },
+        "stable": { "type": "boolean" },
+        "epReason": { "type": ["string", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text", "tAudio"],
+      "properties": {
+        "type": { "const": "final" },
+        "text": { "type": "string" },
+        "rawText": { "type": ["string", "null"] },
+        "tAudio": { "type": "number" },
+        "tWall": { "type": "number" },
+        "tSpeechEnd": { "type": "number" },
+        "tWallElapsed": { "type": "number" },
+        "epReason": { "type": ["string", "null"] },
+        "epWaitSec": { "type": "number" },
+        "qWaitSec": { "type": "number" },
+        "queueWaitSec": { "type": "number" },
+        "decodeSec": { "type": "number" },
+        "audioDurSec": { "type": "number" },
+        "estTotalSec": { "type": "number" },
+        "totalSec": { "type": "number" },
+        "rtf": { "type": "number" },
+        "rssMb": { "type": ["number", "null"] },
+        "cpuAvgMhz": { "type": ["number", "null"] },
+        "cpuMaxMhz": { "type": ["number", "null"] },
+        "skipped": { "type": "boolean" },
+        "skippedLowPriority": { "type": "boolean" },
+        "skipReason": { "type": ["string", "null"] },
+        "overflow": { "type": "boolean" },
+        "audioHealth": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "p1Frames"],
+      "properties": {
+        "type": { "const": "summary" },
+        "p1Frames": { "type": "number" },
+        "p1AvgMs": { "type": "number" },
+        "p1P95Ms": { "type": "number" },
+        "p1MaxMs": { "type": "number" },
+        "p2Overflows": { "type": "number" },
+        "wallTotalSec": { "type": "number" },
+        "rssEndMb": { "type": ["number", "null"] },
+        "audioHealth": { "type": ["object", "null"] },
+        "powerStart": { "type": ["object", "null"] },
+        "powerEnd": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "telemetry" },
+        "mode": { "type": "string" },
+        "physicalCores": { "type": "number" },
+        "logicalCores": { "type": "number" },
+        "affinityCores": { "type": ["number", "null"] },
+        "affinityCpuIds": { "type": ["array", "null"] },
+        "prioritySchedule": { "type": "boolean" },
+        "cpuAvgMhz": { "type": ["number", "null"] },
+        "cpuMaxMhz": { "type": ["number", "null"] },
+        "cpuBaseMhz": { "type": ["number", "null"] },
+        "power": { "type": ["object", "null"] },
+        "rssMb": { "type": ["number", "null"] },
+        "p1Threads": { "type": "number" },
+        "p2Threads": { "type": "number" },
+        "deadlineSec": { "type": ["number", "null"] },
+        "powerOptout": { "type": "boolean" },
+        "ompNumThreads": { "type": ["string", "null"] },
+        "ompWaitPolicy": { "type": ["string", "null"] }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "stopped" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "error"],
+      "properties": {
+        "type": { "const": "error" },
+        "error": { "type": "string" }
+      }
+    }
+  ]
+}
