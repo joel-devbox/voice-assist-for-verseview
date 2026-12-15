@@ -127,9 +127,10 @@ Voice Assist for VerseVIEW installs **no Windows services, no startup tasks, and
 
 ## Code Signing Policy
 
-- Free code signing for Windows releases is being arranged via **SignPath.io**, using a certificate from the **SignPath Foundation**.
+- **Status:** the release candidates are **not code-signed yet**, so Windows SmartScreen may show "Windows protected your PC" (click **More info → Run anyway**). An application to **SignPath Foundation** (free signing for open-source projects) was declined because the project is still too new; we will re-apply once it has more users and history. See [docs/code-signing.md](docs/code-signing.md) for the options and what we do meanwhile (published SHA-256 hashes, a `winget` package, Microsoft Defender/SmartScreen submissions).
+- **Check your download:** compare the SHA-256 of the installer with `SHA256SUMS.txt` on the release page: `Get-FileHash .\VoiceAssist-for-VerseVIEW-<version>-Setup.exe -Algorithm SHA256`.
 - **Privacy:** This application is 100% offline and does not transmit audio, transcripts, or personal data to any external server. See [PRIVACY.md](PRIVACY.md).
-- **Build & Approval Process:** All release binaries (`Setup.exe` and `VoiceAssist.exe`) are built exclusively on GitHub-hosted `windows-latest` runners via [.github/workflows/ci-release.yml](.github/workflows/ci-release.yml) from this public Apache-2.0 repository, with SHA-256 checksums published in `SHA256SUMS.txt`.
+- **Build process:** All release binaries (`Setup.exe` and the portable ZIP) are built on GitHub-hosted `windows-latest` runners via [.github/workflows/ci-release.yml](.github/workflows/ci-release.yml) from this public Apache-2.0 repository, with SHA-256 checksums published in `SHA256SUMS.txt`.
 - **Roles:** Committers, Reviewers, and Approvers: Joel James ([joel-devbox](https://github.com/joel-devbox), MFA enabled).
 
 ---

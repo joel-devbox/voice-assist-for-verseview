@@ -1,6 +1,24 @@
 # Code Signing Analysis (v1.0 Item 7)
 
-> **Status:** Research & recommendation only — **no applications or sign-ups submitted**.
+> **Status (2026-12-15):** the SignPath Foundation application was **declined — "project too new / not enough users or reputation"**. Nothing else has been purchased. The release candidates stay unsigned for now; the steps below reduce the Windows warning without a certificate, and we re-apply later.
+
+## What we do while unsigned (free)
+1. **Published hashes and CI builds:** every release has `SHA256SUMS.txt` and is built by the public repo's GitHub Actions workflow, so anyone can verify the file.
+2. **`winget` package** (`winget install JoelJames.VoiceAssistForVerseVIEW`, once accepted): manifests are in [`packaging/winget/`](../packaging/winget/); the submission is microsoft/winget-pkgs pull request #507571. Microsoft's pipeline scans the installer; a `winget` install does not show the SmartScreen "unknown publisher" page. The manifest's silent switches skip the large model download (the app offers it on first use).
+3. **Microsoft Defender / SmartScreen submission (owner action, about 5 minutes per release):** sign in at https://www.microsoft.com/en-us/wdsi/filesubmission , choose **Software developer**, upload `VoiceAssist-for-VerseVIEW-<version>-Setup.exe`, select *"I believe this file is safe"*, and give the GitHub release URL as the product page. This tells Microsoft the file is legitimate and speeds up reputation.
+4. **VirusTotal:** upload the Setup.exe to https://www.virustotal.com once per release and keep the report link in the release notes (a clean report reassures churches' IT volunteers and shows false positives early).
+5. **Release hygiene that builds SmartScreen reputation:** keep the same installer name, the same publisher information and the same download URL pattern; reputation accumulates per file hash and per signing certificate, so downloads from the release page (not re-hosted copies) count.
+
+## When to re-apply or buy a certificate
+- **SignPath Foundation (free):** re-apply when the project has several releases, a visible user base (stars, downloads, issues answered) and ideally a stable `v1.0.0`. Their conditions: OSI licence, no proprietary components, actively maintained, already released in the form to be signed, documented on the download page.
+- **Microsoft Store (about $19 one-time for an individual developer):** Microsoft signs the package and there is no SmartScreen warning, but it needs an MSIX package and store review.
+- **Azure Artifact Signing (about $10/month):** instant SmartScreen-friendly signatures; identity validation is limited to certain countries (check eligibility before paying).
+- **Commercial or open-source certificates from a certificate authority (about 50-300 GBP a year):** not free and not one-off.
+- **Self-signed certificates do not help:** Windows still warns.
+
+## Original comparison
+
+> *The comparison below is the original research (before the SignPath decision above).*
 
 Unsigned Windows installers (`Setup.exe`, `VoiceAssist.exe`) trigger **Microsoft Defender SmartScreen** warnings ("Windows protected your PC"), which is the #1 support hurdle for church AV volunteers.
 
