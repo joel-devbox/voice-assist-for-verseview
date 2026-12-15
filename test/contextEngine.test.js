@@ -2291,3 +2291,117 @@ test('Malayalam: run-together "വാക്യമൊന്ന്" is verse one; 
   const r2 = ce2.process({ type: 'final', text: 'x', altText: 'ലുക്കൂസ് ഒന്നാം അധ്യായം ഒന്നാം വാക്യം', altLang: 'ml', tStart: 5, tEnd: 5, language: 'ml-service' });
   assert.deepEqual(r2.map((e) => `${e.ref.bookNum}:${e.ref.chapter}:${e.ref.verse}`), ['42:1:1']);
 });
+
+test('Malayalam: spoken Samuel (shaumeel/shameel), short-vowel Ezra split, and Job (yoobu) variants', () => {
+  const run = (utts) => {
+    const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service' });
+    const out = [];
+    let t = 10;
+    for (const u of [].concat(utts)) {
+      for (const ev of ce.process({ type: 'final', text: 'x', altText: u, altLang: 'ml', tStart: t, tEnd: t + 1.5, language: 'ml-service' })) {
+        out.push(`${ev.ref.bookNum}:${ev.ref.chapter}:${ev.ref.verse}`);
+      }
+      t += 1.8;
+    }
+    return out;
+  };
+  assert.deepEqual(run('ഒന്ന് ഷൗമേൽ ഒന്നിന്റെ ഒന്ന്'), ['9:1:1']);
+  assert.deepEqual(run(['ലൂക്കോസ് രണ്ടിന്റെ മൂന്ന്', 'രണ്ട് ഷൗമേൽ ഒന്നിന്റെ രണ്ട്']), ['42:2:3', '10:1:2']);
+  assert.deepEqual(run(['എസ്ര രണ്ടിന്റെ', 'ഒന്ന്']), ['15:2:1']);
+  assert.deepEqual(run('യോബ് ഒന്നിന്റെ ആറ്'), ['18:1:6']);
+});
+
+test('Malayalam: spoken book-name variants from book-order eval (Leviya, Iramyavu, Daniel, Nahum, Saphanya, Sagariyavu, Philippi, Kolossa)', () => {
+  const run = (bookWord) => {
+    const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml' });
+    return ce.process({ type: 'final', text: `${bookWord} ഒന്നിന്റെ ഒന്ന്`, language: 'ml', tStart: 5, tEnd: 6 }).map((e) => e.ref.bookNum);
+  };
+  assert.deepEqual(run('ലേവിയ'), [3]);
+  assert.deepEqual(run('ഒന്ന് ദിനവർത്താന്തം'), [13]);
+  assert.deepEqual(run('ഇരമ്യാവ്'), [24]);
+  assert.deepEqual(run('ഡാനിയൽ'), [27]);
+  assert.deepEqual(run('നഹും'), [34]);
+  assert.deepEqual(run('സഫന്യ'), [36]);
+  assert.deepEqual(run('സഗരിയാവ്'), [38]);
+  assert.deepEqual(run('ഫിൽപ്പി'), [50]);
+  assert.deepEqual(run('കൊളോസ'), [51]);
+});
+
+test('ml-service: quotes are matched on the Malayalam engine text, never on English text for Malayalam speech', () => {
+  const ce = new ContextEngine({ bibleStore, parserMode: 'v2', followReading: false, quoteMatcher: true });
+  ce.language = 'ml-service';
+  const calls = [];
+  ce._quoteMatcher = { match: (text, opts) => { calls.push({ text, language: opts.language }); return null; } };
+  ce.process({ type: 'final', text: 'WHY TINY GET INTO THUNDER', utteranceLang: 'en', altText: 'നമ്മുടെ വിശുദ്ധകാരം ഉയർത്തി', altLang: 'ml', tStart: 1, tEnd: 4 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].language, 'ml');
+  assert.match(calls[0].text, /നമ്മുടെ/);
+  // English speech (no Malayalam engine text) is still matched as English
+  ce.process({ type: 'final', text: 'for God so loved the world', utteranceLang: 'en', tStart: 10, tEnd: 13 });
+  assert.equal(calls[calls.length - 1].text, 'for God so loved the world');
+});
+
+test('Malayalam: run-together ordinal + chapter ("അഞ്ചാമധായം") and a garbled Thessalonians', () => {
+  const run = (alt) => {
+    const ce = new ContextEngine({ bibleStore, parserMode: 'v2', followReading: false });
+    ce.language = 'ml-service';
+    const evs = ce.process({ type: 'final', text: 'WHAT DIM ARDA', utteranceLang: 'en', altText: alt, altLang: 'ml', tStart: 10, tEnd: 13 });
+    return evs.map((ev) => `${ev.ref.book} ${ev.ref.chapter}:${ev.ref.verse}`);
+  };
+  assert.deepEqual(run('ഒന്ന് തെസ്സലൊനീക്യർ അഞ്ചാമധായം ഇരുപത്തിമൂന്നാം വാക്യം'), ['1 Thessalonians 5:23']);
+  assert.deepEqual(run('ഒന്ന് ദസോണിക്കിക ലേഖനം അഞ്ചാമധായം ഇരുപത്തി മൂന്നാം വാക്യം'), ['1 Thessalonians 5:23']);
+  assert.deepEqual(run('യോഹന്നാൻ മൂന്നാമധ്യായം പതിനാറാം വാക്യം'), ['John 3:16']);
+});
+
+test('ml-service constructor language option, per-language quote buffer isolation, and split 1 Thess 5:23', () => {
+  const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', followReading: false, quoteMatcher: true });
+  assert.equal(ce.language, 'ml-service');
+
+  const seen = [];
+  const origMatch = ce._quoteMatcher ? ce._quoteMatcher.match.bind(ce._quoteMatcher) : null;
+  ce._quoteMatcher = {
+    match: (text, opts) => {
+      seen.push({ text, language: opts.language });
+      return origMatch ? origMatch(text, opts) : null;
+    },
+  };
+
+  // Utterance 1: Parakeet English gibberish + Malayalam altText -> only Malayalam goes to 'ml' buffer
+  const evs1 = ce.process({
+    type: 'final',
+    text: 'WHY TINY GET INTO THUNDER TO BE SUITING AT HIM WITH GILD TEA',
+    utteranceLang: 'en',
+    altText: 'വാഴ്ച അനുഗ്രഹിച്ചു തന്നതിനാൽ നമ്മുടെ വിശുദ്ധകരം ഉയർത്തി നമുക്ക് ദൈവത്തിനു സ്തോത്രം ചെയ്യാം',
+    altLang: 'ml',
+    tStart: 1,
+    tEnd: 4,
+  });
+  assert.equal(evs1.some((e) => e.source === 'quote'), false);
+  assert.equal(seen[0].language, 'ml');
+  assert.doesNotMatch(seen[0].text, /THUNDER/);
+
+  // Utterance 2: English route-en utterance right after must NOT include prior Malayalam text
+  ce.process({ type: 'final', text: 'some short english phrase here', utteranceLang: 'en', tStart: 5, tEnd: 7 });
+  assert.notEqual(seen[1].language, 'ml');
+  assert.doesNotMatch(seen[1].text, /സ്തോത്രം/);
+
+  // Utterance 3: Genuine Malayalam quote in altText matches 1 Thessalonians 5:24 when municode.db is present
+  if (origMatch && bibleStore.getVerse(52, 5, 24)?.ml) {
+    const evs3 = ce.process({
+      type: 'final',
+      text: 'WHAT DID HE SAY ABOUT FAITHFUL ONE',
+      utteranceLang: 'en',
+      altText: 'നിങ്ങളെ വിളിക്കുന്നവൻ വിശ്വസ്തനാകുന്നു അവൻ അതു നിവർത്തിക്കും',
+      altLang: 'ml',
+      tStart: 15,
+      tEnd: 19,
+    });
+    assert.ok(evs3.some((e) => e.source === 'quote' && e.ref.bookNum === 52 && e.ref.chapter === 5 && e.ref.verse === 24));
+  }
+
+  // Split 1 Thessalonians 5:23 across two Malayalam utterances
+  const ce2 = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', followReading: false });
+  const r1 = ce2.process({ type: 'final', text: 'x', altText: 'ഒന്ന് ദസോണിക്കിക ലേഖനം', altLang: 'ml', tStart: 20, tEnd: 22 });
+  const r2 = ce2.process({ type: 'final', text: 'y', altText: 'അഞ്ചാമധായം ഇരുപത്തി മൂന്ന്', altLang: 'ml', tStart: 22.5, tEnd: 25 });
+  assert.deepEqual([...r1, ...r2].map((ev) => `${ev.ref.book} ${ev.ref.chapter}:${ev.ref.verse}`), ['1 Thessalonians 5:23']);
+});

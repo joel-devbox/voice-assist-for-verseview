@@ -10,6 +10,7 @@ const bibleStore = require('./lib/bibleStore');
 const vvClient = require('./lib/verseviewClient');
 const StreamAsrManager = require('./lib/streamAsrManager');
 const SongSession = require('./lib/songs/songSession');
+const modelInstaller = require('./lib/modelInstaller');
 const { checkRequestSecurity } = require('./lib/httpSecurity');
 const { exportWebVtt, exportSrt, writeServerExportFile } = require('./lib/subtitleCodec');
 const { recordFeedback, exportLogsZip } = require('./lib/supportLogs');
@@ -49,10 +50,29 @@ asrManager.on('event', broadcastSse);
 
 // Experimental, off by default: nothing of the song follower runs (or touches songs.db) until it is enabled.
 let worshipEnabled = process.env.VV_WORSHIP === '1';
+let lastVvConn = { host: '127.0.0.1', port: 3500, pin: '' };
+const recordVvConn = (conn) => {
+  if (conn && (conn.host || conn.port || conn.pin)) {
+    lastVvConn = {
+      host: conn.host || lastVvConn.host,
+      port: conn.port || lastVvConn.port,
+      pin: conn.pin !== undefined ? conn.pin : lastVvConn.pin,
+    };
+  }
+};
 const songSession = new SongSession({ client: vvClient });
 asrManager.songSession = songSession;
 songSession.on('song', broadcastSse);
 songSession.on('state', (status) => broadcastSse({ type: 'worship', worship: status }));
+
+asrManager.on('hotkey', (msg) => {
+  if (!msg || msg.action !== 'panic_pause') return;
+  const reason = 'Paused by hotkey (Ctrl+Shift+Space)';
+  if (songSession.active) songSession.pauseByOperator(reason);
+  broadcastSse({ type: 'panic_pause', reason });
+  const conn = songSession.active && songSession.conn && songSession.conn.host ? songSession.conn : lastVvConn;
+  vvClient.control('close', conn).catch(() => {});
+});
 
 function sendJson(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -195,6 +215,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, status: asrManager.getStatus(), worshipEnabled });
     }
 
+    if (req.method === 'POST' && urlPath === '/api/models/install') {
+      const kind = parsedPostBody.kind === 'english' ? 'english' : 'malayalam';
+      if (asrManager.running) return sendJson(res, 409, { ok: false, error: 'Stop listening before installing models.' });
+      modelInstaller.start(kind);
+      return sendJson(res, 200, { ok: true, modelInstall: modelInstaller.status() });
+    }
+
     if (req.method === 'POST' && urlPath === '/api/context/reset') {
       asrManager.resetContext();
       return sendJson(res, 200, { ok: true, context: null, prevContext: null });
@@ -244,7 +271,7 @@ const server = http.createServer(async (req, res) => {
         pinHint: auth.pin || '',
         asrInstalled: asrManager.isInstalled(),
         sessionToken: SESSION_TOKEN,
-        appVersion: PKG.version || '1.0.0-rc.3',
+        appVersion: PKG.version || '1.0.0-rc.4',
         parser: st.parser || 'v2',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
         secondaryBible: bibleStore.secondaryVersionName || null,
@@ -271,7 +298,7 @@ const server = http.createServer(async (req, res) => {
       }
       const st = asrManager.getStatus();
       const out = exportLogsZip({
-        appVersion: PKG.version || '1.0.0-rc.3',
+        appVersion: PKG.version || '1.0.0-rc.4',
         parser: st.parser || 'v2',
         model: st.model || '',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
@@ -299,6 +326,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && urlPath === '/api/verseview/present') {
       const body = parsedPostBody;
       const { bookNum, chNum, verseNum, host, port, pin } = body;
+      recordVvConn({ host, port, pin });
       const out = await vvClient.presentVerse(bookNum, chNum, verseNum, {
         host,
         port,
@@ -319,12 +347,14 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && urlPath === '/api/worship/events') {
       const { host, port, pin } = parsedPostBody;
+      recordVvConn({ host, port, pin });
       const events = await songSession.listEvents({ host, port, pin });
       return sendJson(res, 200, { ok: true, events: events.map((e) => ({ id: e.id, name: e.name, date: e.date, itemCount: e.itemCount })) });
     }
 
     if (req.method === 'POST' && urlPath === '/api/worship/start') {
       const { eventId, autoSwitch, host, port, pin } = parsedPostBody;
+      recordVvConn({ host, port, pin });
       const worship = await songSession.start({ eventId: String(eventId || ''), autoSwitch: Boolean(autoSwitch), conn: { host, port, pin } });
       return sendJson(res, 200, { ok: true, worship });
     }
@@ -340,6 +370,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && urlPath === '/api/verseview/control') {
       const body = parsedPostBody;
       const { action, host, port, pin } = body;
+      recordVvConn({ host, port, pin });
       const out = await vvClient.control(action, { host, port, pin });
       return sendJson(res, 200, { ok: true, response: out });
     }

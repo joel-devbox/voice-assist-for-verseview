@@ -6,9 +6,9 @@
 
 > **New here?** Read the full [**User Guide**](docs/user-guide.md) (voice commands, range tiles, Auto-Present, keyboard shortcuts, and troubleshooting) or click the **`?` Help** button inside the app anytime.
 
-Listens to live speech (via microphone, mixer line-in, or **Windows WASAPI Loopback**), detects spoken English Bible references (in our testing, typically under **1.5 seconds** on AC power), automatically mirrors the Primary + Secondary Bible versions configured in your local VerseVIEW installation (English-only, Malayalam, Tamil, Hindi, Telugu, Spanish, etc.), and sends verses to VerseVIEW with one click (or `Ctrl+1/2/3`).
+Listens to live speech (via microphone, mixer line-in, or **Windows WASAPI Loopback**), detects spoken Bible references in **English**, and — in the optional **Malayalam + English (Beta)** mode — in **Malayalam** too (typically under **1.5 seconds** for English on AC power), automatically mirrors the Primary + Secondary Bible versions configured in your local VerseVIEW installation (English-only, Malayalam, Tamil, Hindi, Telugu, Spanish, etc.), and sends verses to VerseVIEW with one click (or `Ctrl+1/2/3`). An **experimental Worship mode** can also follow the songs you scheduled in VerseVIEW and show (or switch to) the slide being sung.
 
-- **100% Offline & Private:** No cloud APIs, no internet needed during services, no audio leaves the laptop.
+- **100% Offline & Private:** No cloud APIs, no internet needed during services (a one-time model download at install), no audio leaves the laptop.
 - **CPU-Only:** Designed for quad-core Windows 10/11 church laptops with no GPU required.
 - **Automatic VerseVIEW Language Sync:** Reads your active Primary and Secondary Bibles directly from VerseVIEW's own settings (`config.json` & `version.json`). If VerseVIEW is set to English-only, cards show English; if set to dual-language, cards automatically show both translations side by side.
 - **Bilingual-Safe:** Designed for bilingual services where non-English speech alternates with English (`0` false triggers/hr on non-English spans in our testing).
@@ -24,6 +24,8 @@ Listens to live speech (via microphone, mixer line-in, or **Windows WASAPI Loopb
 ---
 
 ## Step 1: Check Prerequisites
+
+> **Using the Windows installer (Option A below)? Skip this step.** The installer carries its own Node.js and Python; the only thing you need on the PC is **VerseVIEW 10 or 11**. This step is for running from source (Option B).
 
 Open **PowerShell** (Start menu → type `PowerShell` → open **Windows PowerShell**), copy the block below, right-click in PowerShell to paste, and press Enter:
 
@@ -65,21 +67,22 @@ winget install -e --id Git.Git
 ## Step 2: Download & Install
 
 ### Option A — Self-Contained Windows Installer (Recommended, No Admin Needed)
-1. Go to [**Releases**](https://github.com/joel-devbox/voice-assist-for-verseview/releases) and download **`VoiceAssist-for-VerseVIEW-<version>-Setup.exe`** *(or the Portable ZIP)*.
-2. Run **`VoiceAssist-for-VerseVIEW-<version>-Setup.exe`** — it bundles portable Node.js and embedded Python with SHA-256-verified packages (no admin rights, no `winget`, no PowerShell needed).
-3. On first run (or during setup), it downloads and SHA-256-verifies the two offline ONNX speech models (~750 MB, one-time) into `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\models\`.
+1. Go to [**Releases**](https://github.com/joel-devbox/voice-assist-for-verseview/releases) and download **`VoiceAssist-for-VerseVIEW-<version>-Setup.exe`** *(or the Portable ZIP)* and, if you like, `SHA256SUMS.txt` to check it.
+2. Run **`VoiceAssist-for-VerseVIEW-<version>-Setup.exe`** — it bundles portable Node.js and embedded Python with SHA-256-verified packages (no admin rights, no `winget`, no PowerShell needed). Windows SmartScreen may warn because the release candidates are not code-signed yet: **More info → Run anyway**.
+3. During setup (two checkboxes, both ticked by default) it downloads and SHA-256-verifies the English speech models (~800 MB) and the optional Malayalam (Beta) models (~760 MB), one time, into `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\models\`. If a download was skipped or failed, the app shows a **Download** button with a progress bar the first time it needs the models (for example when you pick *Malayalam + English* in the language list). After that everything runs offline.
 
 ### Option B — From Source / ZIP (Developers)
 1. Click the green **`<> Code`** button → **Download ZIP**.
 2. Extract to **`C:\VoiceAssist`** *(avoid OneDrive / Google Drive synced folders)*.
 3. Open `C:\VoiceAssist` and **double-click `Install Voice Assist.bat`**.
-   - Checks CPU/RAM/disk specs first, creates `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\venv`, downloads & SHA-256-verifies the two offline ONNX speech models (~750 MB, one-time), creates a Desktop shortcut, and runs the self-check.
+   - Checks CPU/RAM/disk specs first, creates `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\venv`, downloads & SHA-256-verifies the two offline English speech models (~800 MB, one-time), creates a Desktop shortcut, and runs the self-check. Add `-Malayalam` to `scripts\setup.ps1` (or pick Malayalam in the app and click **Download**) for the Malayalam (Beta) models.
 
 ### Option C — Offline USB Stick Model Copy (No Internet Download Needed)
-If you already copied the two model folders (`sherpa-onnx-streaming-zipformer-en-2023-06-26` and `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8`) onto a USB drive (e.g. `E:\Models`), run:
+If you already copied the model folders (`sherpa-onnx-streaming-zipformer-en-2023-06-26`, `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` and, for Malayalam, `sherpa-onnx-indicconformer-ml-int8` / `sherpa-onnx-sravaani-ml-ctc-int8`) onto a USB drive (e.g. `E:\Models`), run from the install folder:
 
 ```powershell
-node scripts\download-models.js --models-dir "E:\Models"
+runtime\node\node.exe scripts\download-models.js --models-dir "E:\Models"
+runtime\node\node.exe scripts\download-malayalam-model.js --all --models-dir "E:\Models"
 ```
 
 ---
@@ -98,7 +101,8 @@ node scripts\download-models.js --models-dir "E:\Models"
    - **Outlined (provisional) cards** are preview-only and never auto-project.
    - **Confirmed cards** project with one click, `Ctrl+1/2/3`, or optional **Auto-Present**.
    - Use **Export** anytime to save `.vtt` / `.srt` subtitles or diagnostic `.zip` logs (zero audio) to `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\exports\`.
-   - **Experimental Worship mode (songs):** Off by default (`About` → **Enable experimental Worship mode**); follows scheduled VerseVIEW event songs and suggests (or optionally switches) the active slide. Uses zero CPU when off.
+   - **Experimental Worship mode (songs):** Off by default — **About → Enable experimental Worship mode (songs)**. It follows the songs scheduled in a VerseVIEW event and suggests (or, if you tick *Switch slides automatically*, switches) the slide being sung. Uses zero CPU when off. How to turn it on and test it, with screenshots: [User Guide → Worship Mode](docs/user-guide.md#8-worship-mode-experimental-following-songs).
+   - Rude words that a speech engine mishears from music or noise are always masked (`***`) on the screen, in logs and in exports.
 
 ---
 
@@ -119,7 +123,7 @@ Voice Assist for VerseVIEW installs **no Windows services, no startup tasks, and
 - **Offline ASR Models (Downloaded & SHA-256 verified on setup into `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\models\`):**
   - `sherpa-onnx` runtime & `sherpa-onnx-streaming-zipformer-en-2023-06-26` (Apache-2.0)
   - `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` (CC-BY-4.0)
-  - Optional Malayalam Beta models (`node scripts/download-malayalam-model.js`): AI4Bharat `IndicConformer-ml` int8 (MIT / CC-BY-4.0) and optional ARTPARK-IISc `SraVaani-1.0` int8 CTC (MIT)
+  - Malayalam (Beta) models, downloaded by the installer or in the app: AI4Bharat `IndicConformer-ml` int8 (MIT / CC-BY-4.0) and ARTPARK-IISc `SraVaani-1.0` int8 CTC (MIT), mirrored on this project's GitHub releases (`models-ml-1`, `models-ml-2`)
 
 ## Code Signing Policy
 

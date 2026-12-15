@@ -16,6 +16,15 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["type", "reason"],
+      "properties": {
+        "type": { "const": "panic_pause" },
+        "reason": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["type", "slide"],
       "properties": {
         "type": { "const": "song" },
@@ -58,6 +67,8 @@
         "quoteMatcher": { "type": "boolean" },
         "language": { "enum": ["en", "ml", "ml-service"] },
         "mlInstalled": { "type": "boolean" },
+        "svInstalled": { "type": "boolean" },
+        "modelInstall": { "type": "object" },
         "diagnosticsAvailable": { "type": "boolean" },
         "diagnostics": { "type": "boolean" },
         "error": { "type": ["string", "null"] },

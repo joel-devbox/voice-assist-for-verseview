@@ -396,3 +396,198 @@ body.show-why-not .why-not-trace {
 }
 .alt-transcript .alt-line { padding: 2px 0; }
 .alt-transcript .alt-en { color: #64748b; font-size: 12px; padding-left: 14px; }
+
+.worship-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 14px;
+}
+.worship-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.worship-header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.worship-header-title h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.worship-mode-auto {
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.12);
+}
+.worship-mode-suggest {
+  color: #cbd5e1;
+}
+.worship-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: 12.5px;
+}
+.worship-song-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.worship-song-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.worship-song-pill:hover {
+  color: var(--text);
+  border-color: #475569;
+}
+.worship-song-pill.selected {
+  color: var(--text);
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.14);
+}
+.worship-song-pill.detected {
+  border-color: rgba(34, 197, 94, 0.6);
+  color: #e2e8f0;
+}
+.worship-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+.worship-pill-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+.worship-current-card {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.worship-current-card.active {
+  border-color: rgba(34, 197, 94, 0.5);
+  background: rgba(30, 41, 59, 0.85);
+}
+.worship-current-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.worship-current-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+.worship-current-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.worship-slide-pos {
+  font-weight: 600;
+}
+.worship-badge-preempt {
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.16);
+}
+.worship-badge-sent,
+.worship-badge-confirmed {
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.5);
+  background: rgba(34, 197, 94, 0.15);
+}
+.worship-listening-msg {
+  font-size: 13px;
+  color: var(--muted);
+}
+.worship-slides {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+.worship-slide-tile {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border);
+}
+.worship-slide-tile.active {
+  border-color: var(--green);
+  background: rgba(34, 197, 94, 0.12);
+  box-shadow: inset 3px 0 0 var(--green);
+}
+.worship-slide-tile.preempted {
+  border-color: var(--amber);
+  background: rgba(245, 158, 11, 0.12);
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+.worship-slide-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.worship-slide-num {
+  font-weight: 700;
+  color: #cbd5e1;
+}
+.worship-slide-state {
+  margin-left: auto;
+  font-weight: 700;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: #86efac;
+}
+.worship-slide-tile.preempted .worship-slide-state {
+  color: #fcd34d;
+}
+.worship-slide-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-line;
+}

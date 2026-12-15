@@ -31,4 +31,5 @@ data/
 VoiceAssist.exe
 dist/
 packaging/staging/
+packaging/staging-*/
 packaging/cache/

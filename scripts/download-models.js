@@ -1,15 +1,15 @@
-'use strict';
+﻿'use strict';
 
 /**
- * First-run & offline model installer (pure Node.js — no PowerShell ExecutionPolicy needed).
+ * First-run & offline model installer (pure Node.js â€” no PowerShell ExecutionPolicy needed).
  * Supports:
  *   - Automatic download from k2-fsa/sherpa-onnx GitHub Releases with strict SHA-256 verification
  *   - Offline USB / local model pack via --models-dir <path> or <appDir>/models-pack/
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
+const { sha256File, downloadVerified } = require('../lib/modelDownload');
 
 const LOCAL_DATA_DIR = require('../lib/appPaths').dataDir();
 const MODELS_TARGET = path.join(LOCAL_DATA_DIR, 'models');
@@ -20,23 +20,15 @@ const MODELS = [
     name: 'sherpa-onnx-streaming-zipformer-en-2023-06-26',
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2',
     sha256: '639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282',
+    bytes: 310414022,
   },
   {
     name: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2',
     sha256: '6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714',
+    bytes: 482440461,
   },
 ];
-
-function sha256File(filePath) {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const rs = fs.createReadStream(filePath);
-    rs.on('data', (chunk) => hash.update(chunk));
-    rs.on('end', () => resolve(hash.digest('hex').toLowerCase()));
-    rs.on('error', reject);
-  });
-}
 
 function copyDirRecursive(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
@@ -48,14 +40,25 @@ function copyDirRecursive(src, dst) {
   }
 }
 
-async function ensureModels({ modelsDir = null } = {}) {
+function extractTarBz2(archive, destDir) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('tar.exe', ['-xjf', archive, '-C', destDir], { windowsHide: true, stdio: 'ignore' });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`tar extraction failed (exit ${code})`))));
+  });
+}
+
+/** `onProgress({ file, index, count, done, total, phase })` is optional (used by the in-app installer). */
+async function ensureModels({ modelsDir = null, onProgress = null } = {}) {
   fs.mkdirSync(MODELS_TARGET, { recursive: true });
   const offlineDir = modelsDir || (fs.existsSync(DEFAULT_PACK_DIR) ? DEFAULT_PACK_DIR : null);
 
-  for (const m of MODELS) {
+  for (const [index, m] of MODELS.entries()) {
+    const report = (done, total, phase = 'download') => onProgress && onProgress({ file: m.name, index, count: MODELS.length, done, total: total || m.bytes, phase });
     const destDir = path.join(MODELS_TARGET, m.name);
     if (fs.existsSync(path.join(destDir, 'tokens.txt'))) {
       console.log(`[OK] Model already installed: ${m.name}`);
+      report(1, 1);
       continue;
     }
 
@@ -64,6 +67,7 @@ async function ensureModels({ modelsDir = null } = {}) {
       console.log(`[Copy] Installing ${m.name} from ${offlineDir} ...`);
       copyDirRecursive(path.join(offlineDir, m.name), destDir);
       console.log(`[OK] Installed ${m.name} from offline pack.`);
+      report(1, 1);
       continue;
     }
 
@@ -77,23 +81,23 @@ async function ensureModels({ modelsDir = null } = {}) {
       if (actual !== m.sha256) {
         throw new Error(`SHA-256 mismatch for offline ${m.name}: expected ${m.sha256}, got ${actual}`);
       }
-      execFileSync('tar.exe', ['-xjf', offlineArchive, '-C', MODELS_TARGET], { stdio: 'inherit' });
+      await extractTarBz2(offlineArchive, MODELS_TARGET);
       console.log(`[OK] Verified & extracted ${m.name}`);
+      report(1, 1);
       continue;
     }
 
-    // 3. Download via built-in curl.exe + strict SHA-256 check
+    // 3. Download via the built-in curl.exe + strict SHA-256 check
     console.log(`[Download] Fetching ${m.name} (one-time)...`);
-    execFileSync('curl.exe', ['-L', '--progress-bar', '-o', archivePath, m.url], { stdio: 'inherit' });
-    console.log(`[Verify] Checking SHA-256 of ${m.name} ...`);
-    const actual = await sha256File(archivePath);
-    if (actual !== m.sha256) {
-      try { fs.unlinkSync(archivePath); } catch {}
-      throw new Error(`SHA-256 mismatch for ${m.name}! Expected ${m.sha256}, got ${actual}. Refusing to extract.`);
+    await downloadVerified([m.url], archivePath, { sha256: m.sha256, bytes: m.bytes, onProgress: (d, t) => report(d, t), log: console.log });
+    console.log(`[OK] SHA-256 verified. Extracting ${m.name}...`);
+    report(m.bytes, m.bytes, 'extract');
+    try {
+      await extractTarBz2(archivePath, MODELS_TARGET);
+    } finally {
+      try { fs.unlinkSync(archivePath); } catch { /* ignore */ }
     }
-    console.log(`[OK] SHA-256 verified (${actual.slice(0, 12)}...). Extracting...`);
-    execFileSync('tar.exe', ['-xjf', archivePath, '-C', MODELS_TARGET], { stdio: 'inherit' });
-    try { fs.unlinkSync(archivePath); } catch {}
+    if (!fs.existsSync(path.join(destDir, 'tokens.txt'))) throw new Error(`Extraction of ${m.name} did not produce tokens.txt`);
     console.log(`[OK] Installed ${m.name}`);
   }
 }

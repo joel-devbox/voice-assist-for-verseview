@@ -3,7 +3,7 @@
 ; Bundles portable Node.js + embedded Python with hash-verified wheels.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0-rc.3"
+  #define AppVersion "1.0.0-rc.4"
 #endif
 #ifndef StagingDir
   #define StagingDir "staging"
@@ -35,7 +35,8 @@ LicenseFile={#StagingDir}\LICENSE
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
-Name: "downloadmodels"; Description: "Download offline speech models now (~750 MB, SHA-256 verified)"; GroupDescription: "Offline ASR Models:"; Flags: checkedonce
+Name: "downloadmodels"; Description: "Download the English offline speech models now (~800 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"; Flags: checkedonce
+Name: "downloadmalayalam"; Description: "Also download the Malayalam (Beta) speech models (~760 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"; Flags: checkedonce
 
 [Files]
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -47,7 +48,8 @@ Name: "{group}\Uninstall Voice Assist for VerseVIEW"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\Voice Assist for VerseVIEW"; Filename: "{app}\VoiceAssist.exe"; IconFilename: "{app}\VoiceAssist.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-models.js"""; WorkingDir: "{app}"; StatusMsg: "Downloading and verifying offline ASR models (SHA-256)..."; Tasks: downloadmodels; Flags: waituntilterminated
+Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-models.js"""; WorkingDir: "{app}"; StatusMsg: "Downloading and verifying the English speech models (about 800 MB, please wait)..."; Tasks: downloadmodels; Flags: waituntilterminated runhidden
+Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-malayalam-model.js"" --all"; WorkingDir: "{app}"; StatusMsg: "Downloading and verifying the Malayalam speech models (about 760 MB, please wait)..."; Tasks: downloadmalayalam; Flags: waituntilterminated runhidden
 Filename: "{app}\VoiceAssist.exe"; Description: "Launch Voice Assist for VerseVIEW"; Flags: nowait postinstall skipifsilent
 
 [Code]

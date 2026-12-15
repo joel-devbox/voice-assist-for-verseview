@@ -8,12 +8,13 @@
     Bundles SHA-256-verified portable Node.js v22.14.0 + embedded Python 3.12.10 + hash-checked wheels.
 #>
 param(
-    [string]$Version = "1.0.0-rc.2",
+    [string]$Version = "",
     [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+if (-not $Version) { $Version = (Get-Content (Join-Path $RepoRoot "package.json") -Raw | ConvertFrom-Json).version }
 $PkgDir = $PSScriptRoot
 $StagingDir = Join-Path $PkgDir "staging"
 $CacheDir = Join-Path $PkgDir "cache"
@@ -28,7 +29,15 @@ $PySha = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 $PyZipName = "python-3.12.10-embed-amd64.zip"
 
 New-Item -ItemType Directory -Force -Path $CacheDir, $DistDir | Out-Null
-if (Test-Path $StagingDir) { Remove-Item -Recurse -Force $StagingDir }
+if (Test-Path $StagingDir) {
+    try {
+        Remove-Item -Recurse -Force $StagingDir -ErrorAction Stop
+    } catch {
+        # Windows sometimes keeps a previous build's python/numpy DLLs locked (antivirus scan); build in a fresh folder.
+        $StagingDir = Join-Path $PkgDir ("staging-" + (Get-Date -Format "yyyyMMddHHmmss"))
+        Write-Host "[WARN] Old staging folder is locked; using $StagingDir" -ForegroundColor Yellow
+    }
+}
 New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
 
 function Get-VerifiedFile([string]$Url, [string]$Dest, [string]$ExpectedSha) {
@@ -56,10 +65,12 @@ foreach ($d in @("lib", "public", "schemas")) {
     Copy-Item -Recurse -Force (Join-Path $RepoRoot $d) (Join-Path $StagingDir $d)
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $StagingDir "service"), (Join-Path $StagingDir "scripts"), (Join-Path $StagingDir "docs") | Out-Null
-foreach ($sf in @("stream_asr.py", "audio_sources.py", "requirements.txt")) {
+foreach ($sf in @("stream_asr.py", "audio_sources.py", "malayalam_asr.py", "requirements.txt")) {
     Copy-Item (Join-Path $RepoRoot "service\$sf") (Join-Path $StagingDir "service\$sf") -Force
 }
-Copy-Item (Join-Path $RepoRoot "scripts\download-models.js") (Join-Path $StagingDir "scripts\download-models.js") -Force
+foreach ($sc in @("download-models.js", "download-malayalam-model.js")) {
+    Copy-Item (Join-Path $RepoRoot "scripts\$sc") (Join-Path $StagingDir "scripts\$sc") -Force
+}
 Copy-Item (Join-Path $RepoRoot "docs\data-sources.md") (Join-Path $StagingDir "docs\data-sources.md") -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $StagingDir "test") | Out-Null
 Copy-Item (Join-Path $RepoRoot "test\docs-examples.json") (Join-Path $StagingDir "test\docs-examples.json") -Force
@@ -112,11 +123,24 @@ $sitePkgs = Join-Path $pyDest "Lib\site-packages"
 New-Item -ItemType Directory -Force -Path $sitePkgs | Out-Null
 
 # Use host Python 3.12 pip (or local venv pip) with --require-hashes --only-binary=:all: to install into embedded site-packages
-$hostPipPy = Join-Path $env:LOCALAPPDATA "VoiceAssistForVerseVIEW\venv\Scripts\python.exe"
-if (-not (Test-Path $hostPipPy)) { $hostPipPy = "python" }
+# Any Python 3.x that has pip works (the wheels are fetched for cp312 win_amd64 regardless). Override with VV_BUILD_PYTHON.
+$hostPipArgs = @()
+$hostPipPy = $null
+$pipCandidates = @()
+if ($env:VV_BUILD_PYTHON) { $pipCandidates += ,@($env:VV_BUILD_PYTHON) }
+$pipCandidates += ,@("py", "-3.12")
+$pipCandidates += ,@("python")
+$pipCandidates += ,@((Join-Path $env:LOCALAPPDATA "VoiceAssistForVerseVIEW\venv\Scripts\python.exe"))
+foreach ($cand in $pipCandidates) {
+    try {
+        & $cand[0] @($cand | Select-Object -Skip 1) -m pip --version *> $null
+        if ($LASTEXITCODE -eq 0) { $hostPipPy = $cand[0]; $hostPipArgs = @($cand | Select-Object -Skip 1); break }
+    } catch { }
+}
+if (-not $hostPipPy) { throw "No Python with pip found. Install Python 3.12 (winget install Python.Python.3.12) or set VV_BUILD_PYTHON." }
 $lockFile = Join-Path $PkgDir "requirements.lock.txt"
 Write-Host "[Install] Installing hash-verified cp312 win_amd64 wheels into embedded Python..." -ForegroundColor Cyan
-& $hostPipPy -m pip install --require-hashes --only-binary=:all: --platform win_amd64 --python-version 3.12 --implementation cp --target $sitePkgs -r $lockFile --no-deps --quiet
+& $hostPipPy @hostPipArgs -m pip install --require-hashes --only-binary=:all: --platform win_amd64 --python-version 3.12 --implementation cp --target $sitePkgs -r $lockFile --no-deps --quiet
 if ($LASTEXITCODE -ne 0) { throw "Hash-verified wheel install failed!" }
 Write-Host "[OK] Bundled embedded Python 3.12.10 + hash-checked wheels" -ForegroundColor Green
 
@@ -124,6 +148,13 @@ Write-Host "[OK] Bundled embedded Python 3.12.10 + hash-checked wheels" -Foregro
 & (Join-Path $nodeDest "node.exe") --version
 & (Join-Path $pyDest "python.exe") -c "import sherpa_onnx, numpy, sounddevice, pyaudiowpatch; print('[OK] Bundled Python imports verified:', sherpa_onnx.__version__, numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw "Bundled runtime smoke-test failed!" }
+# The service modules (including the Malayalam decoder) must import with the bundled Python.
+& (Join-Path $pyDest "python.exe") -c "import sys; sys.path.insert(0, r'$StagingDir\service'); import audio_sources, malayalam_asr; print('[OK] Staged service modules import')"
+if ($LASTEXITCODE -ne 0) { throw "Staged service modules do not import with the bundled Python!" }
+# Every file the staged app requires must exist in the staged tree (catches a forgotten file in the list above).
+& (Join-Path $nodeDest "node.exe") -e "const {execFileSync}=require('node:child_process'); process.chdir(process.argv[1]); for (const f of ['server.js','scripts/download-models.js','scripts/download-malayalam-model.js']) execFileSync(process.execPath,['--check',f],{stdio:'inherit'}); for (const m of ['lib/songs/songSession.js','lib/modelInstaller.js','lib/refparse/malayalam.js']) require(require('node:path').join(process.argv[1], m)); console.log('[OK] Staged Node modules load');" $StagingDir
+if ($LASTEXITCODE -ne 0) { throw "Staged Node modules failed to load!" }
+Remove-Item -Recurse -Force (Join-Path $StagingDir "service\__pycache__") -ErrorAction SilentlyContinue
 
 # 5. Create Portable ZIP
 $portableZip = Join-Path $DistDir "VoiceAssist-for-VerseVIEW-$Version-Portable-win-x64.zip"

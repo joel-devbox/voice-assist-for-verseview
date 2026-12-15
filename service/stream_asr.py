@@ -298,6 +298,33 @@ def _set_power_throttling_optout(active):
         return False
 
 
+def _start_panic_hotkey_thread():
+    """Register global Windows hotkey Ctrl+Shift+Space so the operator can pause auto-present from fullscreen VerseVIEW."""
+    if sys.platform != "win32":
+        return
+
+    def _loop():
+        try:
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            MOD_CONTROL = 0x0002
+            MOD_SHIFT = 0x0004
+            MOD_NOREPEAT = 0x4000
+            VK_SPACE = 0x20
+            WM_HOTKEY = 0x0312
+            if not user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_SPACE):
+                return
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == WM_HOTKEY and msg.wParam == 1:
+                    emit({"type": "hotkey", "action": "panic_pause"})
+        except Exception:
+            pass
+
+    threading.Thread(target=_loop, name="panic-hotkey", daemon=True).start()
+
+
 def _get_physical_cores():
     """Return physical CPU core count on Windows without external dependencies."""
     logical = os.cpu_count() or 1
@@ -2753,6 +2780,8 @@ def main():
 
     if args.standby or args.power_optout:
         _set_power_throttling_optout(True)
+    if args.standby:
+        _start_panic_hotkey_thread()
 
     if args.language == "ml":
         if not args.ml_model_dir:

@@ -2,12 +2,25 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.4] - 2026-12-15 (Pre-Release)
+Install-and-run fixes for the first Malayalam release, plus Worship mode and a safer screen. **Please use rc.4 instead of rc.3**: rc.3's Setup.exe did not contain the Malayalam decoder, so Malayalam mode could not start.
+### Added
+- **Self-contained install.** `Setup.exe` now carries everything (including the Malayalam decoder) and offers two checkboxes for the one-time model downloads (English ~800 MB, Malayalam Beta ~760 MB, SHA-256 verified). A skipped or failed download is repaired inside the app: a banner with a **Download** button and progress bar (`POST /api/models/install`). Model mirrors `models-ml-1` (IndicConformer-ml) and `models-ml-2` (SraVaani) are published on the project's GitHub releases; the first mirror falls back to a commit-pinned Hugging Face copy.
+- **Worship mode (experimental, off by default):** About -> *Enable experimental Worship mode (songs)*. Follows the songs scheduled in a VerseVIEW event; shows the detected song and slide tiles (DETECTED / LIVE / NEXT UP) and, only if you tick *Switch slides automatically*, switches the slide through VerseVIEW's remote. Stays on a locked song through the leader's *Hallelujah* / *Amen* / prayers, switches songs only on strong evidence, follows a leader's cue to the next verse/chorus, lets go of unscheduled songs, learns a repeating chorus pattern, pauses with **Ctrl+Shift+Space** or when the VerseVIEW screen is closed/blanked. See the User Guide, section 8.
+- **Malayalam quote suggestions** are matched on the Malayalam engine text against the Malayalam Bible; Malayalam references are parsed from run-together speech such as *anjchaamadhaayam* (fifth chapter) and more spoken book-name variants (Samuel, Ezra, Job, Leviticus, Chronicles, Jeremiah, Daniel, Nahum, Zephaniah, Zechariah, Philippians, Colossians, Thessalonians).
+### Changed
+- **Rude words are never shown.** The speech engines sometimes turn music or Malayalam into rude English words; they are masked (`***`) on the screen, in logs and in exports (`lib/profanity.js`). Words used in scripture and sermons are left alone. The reference parser still sees the original text.
+- **Help and the first-run tour** are rewritten in plain language: language list, Malayalam behaviour, how to enable and test Worship mode.
+- **User Guide, README and Privacy** updated for the installer flow, both languages and Worship mode, with new screenshots.
+### Fixed
+- Malayalam English-engine nonsense no longer produces false English-Bible quote cards in Malayalam + English mode (about 16 per hour on a real service before).
+- Packaging: `malayalam_asr.py` and the Malayalam downloader are included; the build checks the staged tree, reads the version from `package.json`, finds a Python with pip and survives a locked staging folder.
+
 ## [1.0.0-rc.3] - 2026-12-15 (Pre-Release)
 ### Added
 - **In-app language selector** (`English` / `Malayalam + English (Beta)`) with persisted choice and missing-model status hint.
 - **Clean release UI (`VV_RELEASE=1`):** Hides developer-only controls (manual test bar, About "Why not?" diagnostics toggle, Diagnose button, and internal engine badges) from live church operators.
-- **Optional second Malayalam speech engine (SraVaani-1.0).** When `sherpa-onnx-sravaani-ml-ctc-int8` is installed (`node scripts/download-malayalam-model.js --sravaani`, about 658 MB; `VV_SRAVAANI=0` turns it off) the Malayalam service decodes each utterance with both engines and parses both transcripts, each in its own stream. On the 12 Gemini-annotated sermon chunks this found 10 of 18 spoken references instead of 7 (details in `docs/malayalam-model-evaluation.md`). Costs about 0.05 s extra latency and 0.7 GB of memory; no new Python packages.
-- **Experimental Worship mode (songs, opt-in):** Off by default (`About` -> `Enable experimental Worship mode`); follows scheduled VerseVIEW event songs and suggests (or optionally switches) the active slide. Zero CPU when off.
+- **Optional second Malayalam speech engine (SraVaani-1.0).** When `sherpa-onnx-sravaani-ml-ctc-int8` is installed (about 658 MB; `VV_SRAVAANI=0` turns it off) the Malayalam service decodes each utterance with both engines.
 - **Updated About & Privacy docs** listing IndicConformer-ml and SraVaani-1.0 third-party licences and offline model behavior.
 ### Fixed
 - **Wrong verse could be Auto-Presented when a preacher restates or changes a chapter.** "Open to Acts chapter 2." then "2 verse 38." now gives Acts 2:38 only; "John chapter 3." then "Thirteen verse four." gives John 13:4; a newer complete reference ("Turn to Psalm 5." then "Psalm 46 verse 1.") is never combined with the older chapter.

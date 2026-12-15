@@ -17,6 +17,7 @@
 param(
     [string]$ModelsDir = "",
     [switch]$SkipShortcut,
+    [switch]$Malayalam,
     [switch]$SkipTests,
     [switch]$Force
 )
@@ -208,6 +209,13 @@ foreach ($m in $Models) {
     if ($LASTEXITCODE -ne 0) { throw "Failed to extract $archive." }
     Remove-Item -Force $archive -ErrorAction SilentlyContinue
     Write-Host "[OK] Installed $($m.Name)" -ForegroundColor Green
+}
+
+# 4b. Optional Malayalam (Beta) models: node scripts\download-malayalam-model.js --all
+if ($Malayalam) {
+    Write-Host "`n[3b] Installing the Malayalam models (~760 MB, SHA-256 verified)..." -ForegroundColor Cyan
+    & node (Join-Path $RepoRoot "scripts\download-malayalam-model.js") --all
+    if ($LASTEXITCODE -ne 0) { throw "Malayalam model install failed." }
 }
 
 # 5. Build native launcher VoiceAssist.exe (if missing) and create Desktop shortcut

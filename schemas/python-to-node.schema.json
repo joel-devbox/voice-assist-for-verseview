@@ -161,6 +161,15 @@
         "type": { "const": "error" },
         "error": { "type": "string" }
       }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "action"],
+      "properties": {
+        "type": { "const": "hotkey" },
+        "action": { "enum": ["panic_pause"] }
+      }
     }
   ]
 }

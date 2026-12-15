@@ -12,6 +12,69 @@ let prevSermonContext = null;
 let pinnedSermonContext = null;
 let eventSource = null;
 let sessionToken = '';
+let lastStatusForBanner = null;
+
+// Offers to download missing speech models (the installer normally does it; this covers skipped/failed downloads
+// and choosing Malayalam later) and shows download progress.
+function updateModelBanner(msg, uiLang) {
+  const banner = $('modelBanner');
+  if (!banner) return;
+  lastStatusForBanner = msg;
+  const inst = msg.modelInstall || { state: 'idle' };
+  const needEnglish = msg.installed === false;
+  const needMl = !needEnglish && uiLang === 'ml-service' && msg.mlInstalled === false;
+  const text = $('modelBannerText');
+  const btn = $('modelBannerBtn');
+  const bar = $('modelBannerBar');
+  if (inst.state === 'installing') {
+    banner.style.display = 'flex';
+    text.textContent = `${inst.message || 'Installing...'} ${inst.percent || 0}%`;
+    bar.style.display = 'block';
+    $('modelBannerFill').style.width = `${inst.percent || 0}%`;
+    btn.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'none';
+  btn.style.display = '';
+  btn.disabled = false;
+  if (inst.state === 'error' && (needEnglish || needMl)) {
+    banner.style.display = 'flex';
+    text.textContent = `Download failed: ${inst.message}. Check the internet connection.`;
+    btn.textContent = 'Retry';
+    btn.dataset.kind = needEnglish ? 'english' : 'malayalam';
+  } else if (needEnglish) {
+    banner.style.display = 'flex';
+    text.textContent = 'The offline speech models are not installed yet (about 800 MB, one-time download).';
+    btn.textContent = 'Download speech models';
+    btn.dataset.kind = 'english';
+  } else if (needMl) {
+    banner.style.display = 'flex';
+    text.textContent = 'The Malayalam speech models are not installed yet (about 760 MB, one-time download).';
+    btn.textContent = 'Download Malayalam models';
+    btn.dataset.kind = 'malayalam';
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
+if ($('modelBannerBtn')) {
+  $('modelBannerBtn').addEventListener('click', async () => {
+    const btn = $('modelBannerBtn');
+    btn.disabled = true;
+    try {
+      const res = await apiPost('/api/models/install', { kind: btn.dataset.kind || 'malayalam' });
+      const data = await res.json();
+      if (!data.ok) {
+        $('modelBannerText').textContent = data.error || 'Could not start the download.';
+        btn.disabled = false;
+      }
+    } catch (err) {
+      $('modelBannerText').textContent = `Could not start the download: ${err.message}`;
+      btn.disabled = false;
+    }
+  });
+}
+
 let diagnosticsOn = false; // developer diagnostics (per-engine text); the server never enables this in release builds
 const transcriptModel = new window.TranscriptDisplay.TranscriptDisplayModel();
 
@@ -85,7 +148,7 @@ async function loadInitialConfig() {
     if (aboutMeta) {
       const sec = cfg.secondaryBible ? ` + ${cfg.secondaryBible}` : ' (Single version)';
       aboutMeta.innerHTML = `
-        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.3'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
+        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.4'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
         <div><strong>VerseVIEW Bibles:</strong> ${cfg.primaryBible || 'English (KJV)'}${sec}</div>
       `;
     }
@@ -258,9 +321,7 @@ function connectEventStream() {
       if (typeof msg.language === 'string' && $('languageSelect')) {
         const uiLang = msg.language === 'en' ? 'en' : 'ml-service';
         if ($('languageSelect').value !== uiLang) $('languageSelect').value = uiLang;
-        if ($('mlInstallHint')) {
-          $('mlInstallHint').style.display = (uiLang === 'ml-service' && msg.mlInstalled === false) ? 'inline-flex' : 'none';
-        }
+        updateModelBanner(msg, uiLang);
       }
       const pBadge = $('powerWarnBadge');
       if (pBadge && msg.power) {
@@ -318,6 +379,13 @@ function connectEventStream() {
 
     if (msg.type === 'song' || msg.type === 'worship') {
       if (window.worshipUi) window.worshipUi.onMessage(msg);
+      return;
+    }
+
+    if (msg.type === 'panic_pause') {
+      const autoToggle = $('autoPresentToggle');
+      if (autoToggle && autoToggle.checked) autoToggle.checked = false;
+      $('interimLine').textContent = msg.reason || 'Paused by hotkey (Ctrl+Shift+Space)';
       return;
     }
 
@@ -1039,19 +1107,24 @@ const TOUR_STEPS = [
     body: 'In VerseVIEW 10/11, enable Tools → Remote Control. Leave Host as localhost (127.0.0.1) on the same PC, match Port (50010) and PIN, then click Test VerseVIEW.',
   },
   {
+    selector: '#languageSelect',
+    title: '3. Choose the language',
+    body: 'English listens for English references. Malayalam + English (Beta) also understands references spoken in Malayalam; the first time you choose it, the app offers a one-time model download. After that everything runs offline.',
+  },
+  {
     selector: '#listenBtn',
-    title: '3. Start Listening (100% Offline)',
+    title: '4. Start Listening (100% Offline)',
     body: 'Click Start Listening to run speech recognition locally on CPU. Keep your laptop plugged into AC power for lowest latency.',
   },
   {
     selector: '#verseQueue',
-    title: '4. Verse Cards & Range Tiles',
+    title: '5. Verse Cards & Range Tiles',
     body: 'Confirmed references appear here. Click Present (or press Ctrl+1/2/3) to project. For ranges like John 3:16-18, click verse tiles (v.16, v.17) or press ← / → to flick through verses.',
   },
   {
     selector: '#autoPresentToggle',
-    title: '5. Optional Auto-Present (≥80%)',
-    body: 'Turn on Auto-Present to project high-confidence confirmed references automatically. Outlined provisional previews never reach the VerseVIEW screen.',
+    title: '6. Optional Auto-Present (≥80%)',
+    body: 'Turn on Auto-Present to project high-confidence English references automatically. Faded preview cards are early guesses and never reach the VerseVIEW screen. Malayalam cards always wait for your click.',
   },
 ];
 

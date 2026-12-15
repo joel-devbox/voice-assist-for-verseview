@@ -46,7 +46,7 @@ test('skeleton ignores vowels and voicing, and reads Malayalam script', () => {
 });
 
 test('follows chorus returns and jumps, in any order', () => {
-  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false });
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false, preempt: false });
   const sung = [0, 1, 0, 2, 0, 3, 1, 0];
   let t = 0;
   const got = [];
@@ -62,7 +62,7 @@ test('follows chorus returns and jumps, in any order', () => {
 });
 
 test('survives noisy and empty recogniser output', () => {
-  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false });
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false, preempt: false });
   let t = 0;
   for (const l of f.profiles[0].slides[1].lines) {
     t += 4;
@@ -76,7 +76,7 @@ test('survives noisy and empty recogniser output', () => {
 });
 
 test('switches to the other scheduled song when it is sung', () => {
-  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false });
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false, preempt: false });
   let t = 0;
   for (const l of f.profiles[0].slides[0].lines) f.observe([l], (t += 4));
   assert.equal(f.cur.song, 0);
@@ -118,12 +118,460 @@ test('worship session presents the sung slide only when auto-switch is on', asyn
   assert.equal(session.status().songs.length, 2);
   let t = 0;
   const lines = buildSongProfile(SONG_A, { twoLines: false }).slides[2].lines;
-  for (const l of lines) session.observe([l, l], (t += 4));
+  for (const l of lines.slice(0, 3)) session.observe([l, l], (t += 4));
   assert.equal(songs.at(-1).slide, 2);
   assert.equal(sent.length, 0);
   session.setAutoSwitch(true);
   const next = buildSongProfile(SONG_A, { twoLines: false }).slides[3].lines;
-  for (const l of next) session.observe([l, l], (t += 4));
+  for (const l of next.slice(0, 2)) session.observe([l, l], (t += 4));
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(sent.at(-1), ['evt_x', 'i1', 3]);
+});
+
+test('within-song next-slide switch succeeds even if a background slide scores higher', () => {
+  const bgSong = song(99, slide('marubhoomiyil ente thanal', 'kaividaathe nadathunnavan'));
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false, background: [bgSong], preempt: false });
+  let t = 0;
+  for (const l of f.profiles[0].slides[0].lines) f.observe([l, l], (t += 3));
+  assert.equal(f.cur.slide, 0);
+  const r = f.observe(['marubhoomiyil ente thanal'], (t += 3));
+  assert.equal(r.switched, true);
+  assert.equal(r.slide, 1);
+  assert.equal(r.reason, 'strong switch');
+});
+
+test('empty or 1-char utterance does not trigger switch from decaying history', () => {
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false, preempt: false });
+  let t = 0;
+  for (const l of f.profiles[0].slides[0].lines) f.observe([l, l], (t += 3));
+  assert.equal(f.cur.slide, 0);
+  // Seed a weak candidate without locking
+  f.observe([f.profiles[0].slides[1].lines[0].slice(0, 14)], (t += 3));
+  const emptyRes = f.observe([''], (t += 2));
+  assert.equal(emptyRes.switched, false);
+  const oneCharRes = f.observe(['a'], (t += 2));
+  assert.equal(oneCharRes.switched, false);
+});
+
+test('unexpected far jump requires stronger evidence than expected next-slide advance', () => {
+  // With noisy single-utterance evidence (~0.35-0.44), expected slide 1 switches in 1 utterance
+  // while an unexpected far jump (slide 3) waits for confirmation on the second utterance.
+  const bg = [SONG_B];
+  const fExpected = new SongFollower([SONG_A], { twoLines: false, background: bg, preempt: false });
+  const fFar = new SongFollower([SONG_A], { twoLines: false, background: bg, preempt: false });
+  let t = 0;
+  for (const l of fExpected.profiles[0].slides[0].lines) {
+    t += 3;
+    fExpected.observe([l, l], t);
+    fFar.observe([l, l], t);
+  }
+  assert.equal(fExpected.cur.slide, 0);
+  assert.equal(fFar.cur.slide, 0);
+  const snippetNext = 'qqq wwwww kkkkk karthaave rakshakan';
+  const snippetFar = 'qqq wwwww kkkkk maalakhamar varnnikkum';
+  const r1 = fExpected.observe([snippetNext], t + 3);
+  const r2 = fFar.observe([snippetFar], t + 3);
+  assert.equal(r1.switched, true);
+  assert.equal(r1.slide, 1);
+  assert.equal(r2.switched, false);
+  assert.equal(r2.reason, 'candidate');
+  const r2Confirm = fFar.observe([snippetFar], t + 6);
+  assert.equal(r2Confirm.switched, true);
+  assert.equal(r2Confirm.slide, 3);
+});
+
+test('preempts next slide on tail line and confirms without switching again', () => {
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false });
+  let t = 0;
+  const s0 = f.profiles[0].slides[0].lines;
+  f.observe([s0[0], s0[0]], (t += 3));
+  assert.equal(f.cur.slide, 0);
+  f.observe([s0[1], s0[1]], (t += 3));
+  f.observe([s0[2], s0[2]], (t += 3));
+  const pre = f.observe([s0[3], s0[3]], (t += 3));
+  assert.equal(pre.switched, true);
+  assert.equal(pre.reason, 'preempt');
+  assert.equal(pre.preempted, true);
+  assert.equal(pre.slide, 1);
+
+  const s1 = f.profiles[0].slides[1].lines;
+  const conf = f.observe([s1[0], s1[0]], (t += 3));
+  assert.equal(conf.switched, false);
+  assert.equal(conf.reason, 'preempt confirmed');
+  assert.equal(conf.preempted, false);
+  assert.equal(conf.slide, 1);
+});
+
+test('learns chorus-return pattern (1, 2, 1, 3, 1, 4) and preempts accordingly', () => {
+  const song5 = song(
+    5,
+    slide('chorus first line alpha', 'chorus tail omega'),
+    slide('1 stanza two opening beta', 'stanza two ending gamma'),
+    slide('2 stanza three opening delta', 'stanza three ending epsilon'),
+    slide('3 stanza four opening zeta', 'stanza four ending theta')
+  );
+  const f = new SongFollower([song5, SONG_B], { twoLines: false });
+  let t = 0;
+  const lines = (sl) => f.profiles[0].slides[sl].lines;
+  // Visit 0 -> 1 -> 0 so refrainGroup = 0 is learned
+  for (const sl of [0, 1, 0]) {
+    for (const l of lines(sl)) f.observe([l, l], (t += 3));
+  }
+  assert.equal(f.refrainGroup, 0);
+  // Preempt from group 0 must jump to next unvisited stanza (slide 2), NOT slide 1 again
+  assert.equal(f.cur.slide, 2);
+  // Confirm slide 2 and reach its tail -> must preempt back to refrain (slide 0)
+  f.observe([lines(2)[0], lines(2)[0]], (t += 3));
+  const backTo0 = f.observe([lines(2)[1], lines(2)[1]], (t += 3));
+  assert.equal(backTo0.switched, true);
+  assert.equal(backTo0.reason, 'preempt');
+  assert.equal(backTo0.slide, 0);
+  // Confirm slide 0 and reach its tail -> must preempt forward to stanza 4 (slide 3)
+  f.observe([lines(0)[0], lines(0)[0]], (t += 3));
+  const to3 = f.observe([lines(0)[1], lines(0)[1]], (t += 3));
+  assert.equal(to3.switched, true);
+  assert.equal(to3.reason, 'preempt');
+  assert.equal(to3.slide, 3);
+});
+
+test('learns middle-stanza refrain pattern (1, 2, 3, 2, 4, 2, 5)', () => {
+  const song6 = song(
+    6,
+    slide('intro one alpha beta', 'intro one tail gamma'),
+    slide('stanza two refrain head delta', 'stanza two refrain tail epsilon'),
+    slide('2 verse three head zeta', 'verse three tail theta'),
+    slide('3 verse four head kappa', 'verse four tail lambda'),
+    slide('4 verse five head sigma', 'verse five tail omega')
+  );
+  const f = new SongFollower([song6, SONG_B], { twoLines: false });
+  let t = 0;
+  const lines = (sl) => f.profiles[0].slides[sl].lines;
+  // Sing 0 -> 1 -> 2 -> 1 so refrainGroup = 1 is learned
+  for (const sl of [0, 1, 2, 1]) {
+    for (const l of lines(sl)) f.observe([l, l], (t += 3));
+  }
+  assert.equal(f.refrainGroup, 1);
+  // Tail of slide 1 (refrain) should have preempted slide 3 (skipping already-sung slide 2)
+  assert.equal(f.cur.slide, 3);
+  f.observe([lines(3)[0], lines(3)[0]], (t += 3));
+  const backTo1 = f.observe([lines(3)[1], lines(3)[1]], (t += 3));
+  assert.equal(backTo1.switched, true);
+  assert.equal(backTo1.reason, 'preempt');
+  assert.equal(backTo1.slide, 1);
+  f.observe([lines(1)[0], lines(1)[0]], (t += 3));
+  const to4 = f.observe([lines(1)[1], lines(1)[1]], (t += 3));
+  assert.equal(to4.switched, true);
+  assert.equal(to4.reason, 'preempt');
+  assert.equal(to4.slide, 4);
+});
+
+test('preempt grace window avoids snap-back while wrong preemption self-corrects immediately', () => {
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false });
+  let t = 0;
+  const s0 = f.profiles[0].slides[0].lines;
+  for (const l of s0) f.observe([l, l], (t += 3));
+  // Preempted to slide 1
+  assert.equal(f.cur.slide, 1);
+  assert.equal(f.preempted.from, 0);
+  // Hearing tail syllable of slide 0 within 4s grace window must NOT snap back
+  const grace = f.observe([s0[3], s0[3]], t + 2);
+  assert.equal(grace.switched, false);
+  assert.equal(grace.reason, 'preempt grace');
+  assert.equal(f.cur.slide, 1);
+  // Hearing another stanza (slide 2) immediately triggers preempt correction
+  const s2 = f.profiles[0].slides[2].lines;
+  const corr = f.observe([`${s2[0]} ${s2[1]}`], t + 3);
+  assert.equal(corr.switched, true);
+  assert.equal(corr.reason, 'preempt correction');
+  assert.equal(corr.slide, 2);
+  assert.equal(f.preempted, null);
+});
+
+test('SongSession exposes Manglish slides, preempt/autoSent state, and schema-valid song events', async () => {
+  const SongSession = require(path.join(__dirname, '..', 'lib', 'songs', 'songSession.js'));
+  const { NODE_TO_UI_SCHEMA, validateUiEvent } = require(path.join(__dirname, '..', 'lib', 'protocolValidator.js'));
+  const mlLyrics = 'ആ സാന്നിദ്ധ്യം ഞാൻ വിട്ടയ്യോ പോയി<BR>കയറുവാനും ബലമില്ലാതായി<slide>1 തകർന്നു ഞാനാ സ്വർഗീയ നാമം<BR>വിളിച്ചു എൻ ഇരുളിലും<slide>';
+  const mlLyrics2 = 'aa saanniddhyam njaan vittayyo poyi<BR>kayaruvaanum balamillaathaayi<slide>1 thakarnnu njaanaa swargiya naamam<BR>vilichu en irulilum<slide>';
+  const client = {
+    getEvent: async () => ({
+      id: 'evt_ml',
+      name: 'Worship ML',
+      showTwoLines: false,
+      items: [
+        { itemId: 'm1', type: 'lyrics', title: 'En Prathyasha', content: { lyrics: mlLyrics, lyrics2: mlLyrics2 }, source: { songId: null } },
+      ],
+    }),
+    presentSlide: async () => true,
+  };
+  const session = new SongSession({ client });
+  const songEvents = [];
+  const stateEvents = [];
+  session.on('song', (e) => songEvents.push(e));
+  session.on('state', (s) => stateEvents.push({ type: 'worship', worship: s }));
+
+  const st = await session.start({ eventId: 'evt_ml', autoSwitch: true });
+  assert.equal(st.songs.length, 1);
+  assert.equal(st.songs[0].isMalayalam, true);
+  assert.equal(st.songs[0].slides.length, 2);
+  assert.equal(/[\u0D00-\u0D7F]/.test(st.songs[0].slides[0].text), false);
+  assert.match(st.songs[0].slides[0].text, /saanniddhyam/i);
+
+  let t = 0;
+  session.observe(['aa saanniddhyam njaan vittayyo poyi'], (t += 3));
+  session.observe(['kayaruvaanum balamillaathaayi'], (t += 3));
+  await new Promise((r) => setImmediate(r));
+
+  assert.ok(songEvents.length >= 1);
+  const songSchema = NODE_TO_UI_SCHEMA.oneOf.find((s) => s.properties?.type?.const === 'song');
+  assert.ok(songSchema);
+  for (const ev of songEvents) {
+    for (const k of Object.keys(ev)) {
+      assert.ok(k in songSchema.properties, `unexpected song SSE key: ${k}`);
+    }
+    for (const req of songSchema.required) {
+      assert.ok(ev[req] !== undefined, `missing required key: ${req}`);
+    }
+    assert.equal(Number.isInteger(ev.slide), true);
+    assert.equal(Number.isInteger(ev.slideCount), true);
+    assert.equal(Number.isInteger(ev.group), true);
+  }
+  for (const ev of stateEvents) {
+    const chk = validateUiEvent(ev);
+    assert.equal(chk.ok, true, JSON.stringify(chk.errors));
+  }
+  const latest = session.status();
+  assert.ok(latest.current);
+  assert.equal(latest.current.preempted, true);
+  assert.equal(latest.current.reason, 'preempt');
+  assert.equal(latest.current.autoSent, true);
+});
+
+test('unnumbered songs mark isChorus false on all slides while numbered songs keep chorus true', () => {
+  const unnumbered = song(
+    77,
+    slide('bhayamo ini ennil sthaanamilla', 'niraasha ini enne thotukayilla'),
+    slide('yaahe angennum en daivam', 'thalamura thalamurayaayi'),
+    slide('maranabhayam ellaam maaritatte', 'shathrubheethi ellaam neengeetatte')
+  );
+  const pUnnum = buildSongProfile(unnumbered, { twoLines: false });
+  assert.equal(pUnnum.slides.every((s) => s.isChorus === false), true);
+  const pNum = buildSongProfile(SONG_A, { twoLines: false });
+  assert.equal(pNum.slides[0].isChorus, true);
+  assert.equal(pNum.slides[1].isChorus, false);
+});
+
+test('SongSession.allMalayalam() detects all-Malayalam vs mixed schedules', async () => {
+  const SongSession = require(path.join(__dirname, '..', 'lib', 'songs', 'songSession.js'));
+  const mlLyrics = 'ആ സാന്നിദ്ധ്യം ഞാൻ വിട്ടയ്യോ പോയി<BR>കയറുവാനും ബലമില്ലാതായി<slide>';
+  const enLyrics = 'Amazing grace how sweet the sound<BR>That saved a wretch like me<slide>';
+  const makeSession = (items) => new SongSession({
+    client: {
+      getEvent: async () => ({ id: 'e1', name: 'E', showTwoLines: false, items }),
+      presentSlide: async () => true,
+    },
+  });
+
+  const sMl = makeSession([
+    { itemId: 'm1', type: 'lyrics', title: 'ML 1', content: { lyrics: mlLyrics, lyrics2: '' }, source: { songId: null } },
+    { itemId: 'm2', type: 'lyrics', title: 'ML 2', content: { lyrics: mlLyrics, lyrics2: '' }, source: { songId: null } },
+  ]);
+  await sMl.start({ eventId: 'e1', autoSwitch: false });
+  assert.equal(sMl.allMalayalam(), true);
+
+  const sMix = makeSession([
+    { itemId: 'm1', type: 'lyrics', title: 'ML 1', content: { lyrics: mlLyrics, lyrics2: '' }, source: { songId: null } },
+    { itemId: 'e1', type: 'lyrics', title: 'EN 1', content: { lyrics: enLyrics, lyrics2: '' }, source: { songId: null } },
+  ]);
+  await sMix.start({ eventId: 'e1', autoSwitch: false });
+  assert.equal(sMix.allMalayalam(), false);
+});
+
+test('tiny 1-word fragments do not trigger single-utterance strong switch or preempt', () => {
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false, background: [SONG_B] });
+  let t = 0;
+  const s0 = f.profiles[0].slides[0].lines;
+  // Lock on slide 0 using opening lines (not tail line yet)
+  f.observe([s0[0], s0[0]], (t += 3));
+  f.observe([s0[1], s0[1]], (t += 3));
+  assert.equal(f.cur.slide, 0);
+  // A tiny fragment from the tail line ("trm" has 3 grams < minPreemptGrams=5) must NOT preempt
+  const tinyTail = f.observe(['thram'], (t += 3));
+  assert.equal(tinyTail.switched, false);
+  assert.equal(f.cur.slide, 0);
+  // A tiny 1-word fragment from another stanza ("rks" has 3 grams < minStrongGrams=4) must NOT strong-switch immediately
+  const tinyOther = f.observe(['raksha'], (t += 3));
+  assert.equal(tinyOther.switched, false);
+  assert.equal(f.cur.slide, 0);
+});
+
+test('SongSession auto-pauses when VerseVIEW closes/blanks screen and stops polling on stop()', async () => {
+  const SongSession = require(path.join(__dirname, '..', 'lib', 'songs', 'songSession.js'));
+  let screenOpen = true;
+  let statusCalls = 0;
+  const states = [];
+  const client = {
+    getEvent: async () => ({
+      id: 'evt_p',
+      name: 'Sunday',
+      showTwoLines: false,
+      items: [
+        { itemId: 'i1', type: 'lyrics', title: 'A', content: { lyrics: SONG_A.lyrics, lyrics2: '' }, source: { songId: null } },
+      ],
+    }),
+    presentSlide: async () => true,
+    control: async (action) => {
+      assert.equal(action, 'status');
+      statusCalls++;
+      return JSON.stringify(screenOpen ? { content1: 'yeshuve', content2: '' } : { content1: '', content2: '' });
+    },
+  };
+  const session = new SongSession({ client, statusPollMs: 15, statusGraceMs: 0 });
+  session.on('state', (s) => states.push(s));
+  await session.start({ eventId: 'evt_p', autoSwitch: true });
+
+  const s0 = buildSongProfile(SONG_A, { twoLines: false }).slides[0].lines;
+  session.observe([s0[0], s0[0]], 3);
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(session.autoSwitch, true);
+  assert.ok(statusCalls >= 1);
+
+  // Simulate operator pressing Esc to close VerseVIEW
+  screenOpen = false;
+  await new Promise((r) => setTimeout(r, 45));
+  assert.equal(session.autoSwitch, false);
+  assert.match(session.status().pausedReason || '', /closed/i);
+
+  const callsAfterPause = statusCalls;
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(statusCalls, callsAfterPause);
+
+  // Polling also stops cleanly if stop() is called while still open
+  session.setAutoSwitch(true);
+  screenOpen = true;
+  session.observe([s0[1], s0[1]], 6);
+  await new Promise((r) => setImmediate(r));
+  session.stop();
+  const callsAfterStop = statusCalls;
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(statusCalls, callsAfterStop);
+});
+
+test('SongSession.pauseByOperator disables autoSwitch and setAutoSwitch(true) clears pausedReason', async () => {
+  const SongSession = require(path.join(__dirname, '..', 'lib', 'songs', 'songSession.js'));
+  const session = new SongSession({
+    client: {
+      getEvent: async () => ({
+        id: 'evt_h',
+        name: 'Sunday',
+        showTwoLines: false,
+        items: [{ itemId: 'i1', type: 'lyrics', title: 'A', content: { lyrics: SONG_A.lyrics, lyrics2: '' }, source: { songId: null } }],
+      }),
+      presentSlide: async () => true,
+    },
+  });
+  await session.start({ eventId: 'evt_h', autoSwitch: true });
+  const paused = session.pauseByOperator('Paused by hotkey (Ctrl+Shift+Space)');
+  assert.equal(paused.autoSwitch, false);
+  assert.equal(paused.pausedReason, 'Paused by hotkey (Ctrl+Shift+Space)');
+
+  const resumed = session.setAutoSwitch(true);
+  assert.equal(resumed.autoSwitch, true);
+  assert.equal(resumed.pausedReason, null);
+});
+
+test('hotkey and panic_pause events pass strict Python->Node and Node->UI schemas', () => {
+  const { validatePythonEvent, validateUiEvent } = require(path.join(__dirname, '..', 'lib', 'protocolValidator.js'));
+  const pCheck = validatePythonEvent({ type: 'hotkey', action: 'panic_pause' });
+  assert.equal(pCheck.ok, true, JSON.stringify(pCheck.errors));
+  const uCheck = validateUiEvent({ type: 'panic_pause', reason: 'Paused by hotkey (Ctrl+Shift+Space)' });
+  assert.equal(uCheck.ok, true, JSON.stringify(uCheck.errors));
+});
+
+test('worship interjections are ignored when locked without disturbing real lyrics', () => {
+  const { isWorshipInterjection } = require(path.join(__dirname, '..', 'lib', 'songs', 'songText.js'));
+  assert.equal(isWorshipInterjection('Hallelujah! Amen! Sthothram!'), true);
+  assert.equal(isWorshipInterjection('Stop praying prarthikkam amen'), true);
+  assert.equal(isWorshipInterjection('halleluyya paadidum mahathwam karthanu'), false);
+
+  const f = new SongFollower([SONG_A, SONG_B]);
+  const lockEv = f.observe('yeshuve ninte snehathal njan jeevikkum ennennum halleluyya paadidum', 1.0);
+  assert.equal(lockEv.songId, SONG_A.id);
+  const histBefore = f.history.length;
+
+  const interj1 = f.observe('Hallelujah! Amen! Sthothram!', 3.0);
+  assert.equal(interj1.reason, 'interjection');
+  assert.equal(interj1.songId, SONG_A.id);
+  assert.equal(f.history.length, histBefore);
+
+  const interj2 = f.observe('stop praying prarthikkam hallelujah', 5.0);
+  assert.equal(interj2.reason, 'interjection');
+  assert.equal(interj2.songId, SONG_A.id);
+  assert.equal(f.history.length, histBefore);
+});
+
+test('locked song ignores brief noise and requires strong confirmation to switch songs', () => {
+  const f = new SongFollower([SONG_A, SONG_B]);
+  const lockEv = f.observe('yeshuve ninte snehathal njan jeevikkum ennennum halleluyya paadidum', 1.0);
+  assert.equal(lockEv.songId, SONG_A.id);
+
+  // One isolated line of SONG_B must NOT switch away immediately
+  const weak1 = f.observe('maanam moodiya raathriyil', 4.0);
+  assert.equal(weak1.songId, SONG_A.id);
+  // A short noisy fragment still must NOT switch away
+  const weak2 = f.observe('vilakku', 6.5);
+  assert.equal(weak2.songId, SONG_A.id);
+
+  // Clear singing of SONG_B switches only after several consecutive utterances and once SONG_A is no longer heard
+  f.observe('maanam moodiya raathriyil ninte vilakku thelinju vazhi kaanichu thannu nee', 9.0);
+  const still = f.observe('kanneer thudachu kaivaalu maanam moodiya raathriyil ninte vilakku thelinju', 11.5);
+  assert.equal(still.songId, SONG_A.id);
+  f.observe('vazhi kaanichu thannu nee kanneer thudachu kaivaalu maanam moodiya raathriyil', 14.0);
+  const sw = f.observe('ninte vilakku thelinju vazhi kaanichu thannu nee kanneer thudachu kaivaalu', 16.5);
+  assert.equal(sw.songId, SONG_B.id);
+});
+
+test('locked song survives the leader talking over it and the crowd carrying on', () => {
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false });
+  let t = 0;
+  for (const l of f.profiles[0].slides[1].lines) f.observe([l, l], (t += 4));
+  assert.equal(f.cur.song, 0);
+  const before = f.cur.slide;
+  // leader: greetings and prayer that match nothing; crowd: the song continues
+  for (const talk of ['everyone please welcome our guest speaker tonight', 'praise the lord brothers and sisters amen', 'let us pray together now father we thank you']) {
+    const r = f.observe([talk], (t += 4));
+    assert.equal(r.songId, SONG_A.id);
+    assert.equal(r.switched, false);
+  }
+  assert.equal(f.cur.slide, before);
+  const next = f.profiles[0].slides[2].lines;
+  for (const l of next) f.observe([l, l], (t += 4));
+  assert.ok(f.cur.slide >= 2);
+});
+
+test('leader cue: the first line of another verse moves ahead of the crowd', () => {
+  const f = new SongFollower([SONG_A, SONG_B], { twoLines: false });
+  let t = 0;
+  for (const l of f.profiles[0].slides[0].lines.slice(0, 2)) f.observe([l, l], (t += 4));
+  assert.equal(f.cur.slide, 0);
+  const cue = f.observe(['kaattum kodumkaattum vannaalum'], (t += 4));
+  assert.equal(cue.reason, 'cue');
+  assert.equal(cue.switched, true);
+  assert.equal(cue.slide, 2);
+});
+
+test('worship: lets go of a scheduled song when an unscheduled library song is being sung', () => {
+  const f = new SongFollower([SONG_A], { twoLines: false, background: [SONG_B] });
+  let t = 0;
+  for (const l of f.profiles[0].slides[1].lines) f.observe([l, l], (t += 4));
+  assert.equal(f.cur && f.cur.song, 0);
+  const other = buildSongProfile(SONG_B, { twoLines: false }).slides[0].lines;
+  let lost = false;
+  for (let k = 0; k < 12 && !lost; k++) {
+    for (const l of other) {
+      const r = f.observe([l, l], (t += 4));
+      if (r.lost) lost = true;
+    }
+  }
+  assert.equal(lost, true);
+  assert.equal(f.cur, null);
 });

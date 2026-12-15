@@ -26,6 +26,12 @@
     </div>
   </header>
 
+  <section id="modelBanner" style="display:none;margin:0 16px 8px;padding:10px 14px;border:1px solid #78350f;border-radius:8px;background:#1c1405;color:#fcd34d;font-size:13px;align-items:center;gap:12px;flex-wrap:wrap;">
+    <span id="modelBannerText"></span>
+    <div id="modelBannerBar" style="display:none;flex:1;min-width:160px;max-width:320px;height:10px;background:#1e293b;border:1px solid #334155;border-radius:5px;overflow:hidden;"><div id="modelBannerFill" style="width:0%;height:100%;background:#f59e0b;transition:width 300ms linear;"></div></div>
+    <button id="modelBannerBtn" class="btn small primary"></button>
+  </section>
+
   <section class="controls-bar">
     <div class="control-group">
       <button id="listenBtn" class="btn primary" title="Start or stop live offline microphone listening (takes ~12-15s on first start to load speech models)">Start Listening</button>
@@ -37,7 +43,6 @@
         <option value="en">English</option>
         <option value="ml-service">Malayalam + English (Beta)</option>
       </select>
-      <span class="badge" id="mlInstallHint" style="display:none;color:#fcd34d;border-color:#78350f;" title="Download the offline Malayalam model first using: node scripts/download-malayalam-model.js">Malayalam model not installed</span>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;" title="Live microphone status and input volume meter">
         <span class="badge" id="micStatusBadge" style="min-width:82px;text-align:center;">Mic: Off</span>
         <div style="width:84px;height:10px;background:#1e293b;border:1px solid #334155;border-radius:5px;overflow:hidden;">
@@ -181,7 +186,10 @@
         </div>
       </div>
       <div style="font-size:12.5px;line-height:1.55;background:#020617;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;margin-bottom:12px;color:#cbd5e1;">
-        <strong>Auto-Present (&ge;80%):</strong> Only <em>confirmed</em> Pass-2 matches scoring &ge; 80% project automatically. Outlined <em>provisional</em> preview cards never reach the VerseVIEW screen.<br />
+        <strong>Auto-Present (&ge;80%):</strong> Only confirmed references that score 80% or higher are projected automatically. Faded, outlined preview cards are early guesses and are never sent to the VerseVIEW screen.<br />
+        <strong>Languages:</strong> <em>English</em> mode listens for English references. <em>Malayalam + English (Beta)</em> also understands references spoken in Malayalam (for example &ldquo;Yohannan munnam adhyayam pathinaram vakyam&rdquo;); the transcript is shown in Latin letters (Manglish), and Malayalam cards are never projected automatically &mdash; you click Present. The first time you choose it, the app offers to download the Malayalam models.<br />
+        <strong>Worship mode (experimental, songs):</strong> it is off until you switch it on: <strong>About &rarr; tick &ldquo;Enable experimental Worship mode (songs)&rdquo;</strong>. A Worship bar then appears under the controls.<br />
+        <em>To try it:</em> (1) in VerseVIEW, schedule 2&ndash;3 songs in an event; (2) in the Worship bar pick that event and click <strong>Start Worship mode</strong> &mdash; the right-hand panel shows your songs and the slide that is being sung; (3) sing, or play a recording of the song through the speakers and choose <strong>System Audio (WASAPI Loopback)</strong> as the audio source, then press <strong>Start Listening</strong>; (4) with <strong>Switch slides automatically</strong> off it only shows what it thinks is sung (suggestion only); tick it to let it change the slide in VerseVIEW. <strong>Ctrl+Shift+Space</strong> (works from any window) pauses automatic switching at once, and so does closing or blanking the VerseVIEW screen; click <strong>Resume Auto-Switch</strong> to continue. Pick <em>Malayalam + English</em> for Malayalam songs. Bible detection pauses while Worship mode runs; click <strong>Stop Worship mode</strong> to go back. See <code>docs/user-guide.md</code> (section 8) for screenshots.<br />
         <strong>Keyboard Shortcuts:</strong> <code>Ctrl+1</code> / <code>Ctrl+2</code> / <code>Ctrl+3</code> present the top 3 confirmed cards &middot; <code>&larr;</code> / <code>&rarr;</code> step through verse tiles on the top range card.
       </div>
       <div id="helpExamplesBody" style="font-size:12.5px;line-height:1.5;color:#cbd5e1;">Loading verified voice examples...</div>
@@ -191,7 +199,7 @@
   <div id="tourOverlay" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,0.72);z-index:1010;align-items:center;justify-content:center;">
     <div style="background:#0f172a;border:2px solid #3b82f6;border-radius:12px;max-width:460px;width:92%;padding:18px 20px;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.7);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <span id="tourStepBadge" class="badge" style="color:#93c5fd;border-color:#1e40af;">Step 1 of 5</span>
+        <span id="tourStepBadge" class="badge" style="color:#93c5fd;border-color:#1e40af;">Step 1 of 6</span>
         <button id="tourSkipBtn" class="btn small secondary">Skip Tour</button>
       </div>
       <h3 id="tourTitle" style="margin:4px 0 8px 0;font-size:16px;color:#f8fafc;"></h3>
