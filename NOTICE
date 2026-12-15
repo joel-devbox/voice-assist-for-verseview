@@ -8,3 +8,16 @@ retain this NOTICE file and mark any modified files accordingly.
 Third-party runtime models (downloaded separately on setup, not bundled):
 - sherpa-onnx & sherpa-onnx-streaming-zipformer-en-2023-06-26 (Apache-2.0)
 - sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8 (CC-BY-4.0)
+
+Malayalam speech model (optional, downloaded on first use, SHA-256 verified):
+- AI4Bharat IndicConformer Malayalam (ai4bharat/indicconformer_stt_ml_hybrid_ctc_rnnt_large), MIT License.
+- ONNX / sherpa-onnx packaging: jeswinjestin/sherpa-onnx-nemo-ctc-indicconformer-malayalam, CC-BY-4.0,
+  crediting sulabhkatiyar/indicconformer-120m-onnx and trysem/indicconformer-120m-onnx.
+- int8 build: akm9191/sherpa-onnx-indicconformer-ml-int8 (Malayalam vocabulary slice,
+  subsampling_factor correction, dynamic int8 quantization).
+
+Second Malayalam speech model (optional, downloaded only on request, SHA-256 verified):
+- SraVaani-1.0 (ARTPARK-IISc / SPIRE Lab, IISc Bangalore; ARTPARK-IISc/SraVaani-1.0), MIT License.
+- int8 ONNX export: chrissmartin/sravaani-1.0-int8-onnx (MIT), from killbanhar/sravaani-onnx (fp32 export).
+- Encoder and CTC head merged into one sherpa-onnx NeMo-CTC file, with a tokens.txt written from the
+  original SentencePiece model (modified from the originals; see scripts/build-sravaani-model.py).

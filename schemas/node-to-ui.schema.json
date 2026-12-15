@@ -7,6 +7,33 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["type", "worship"],
+      "properties": {
+        "type": { "const": "worship" },
+        "worship": { "type": "object" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "slide"],
+      "properties": {
+        "type": { "const": "song" },
+        "songId": { "type": ["number", "string", "null"] },
+        "itemId": { "type": ["string", "null"] },
+        "title": { "type": "string" },
+        "slide": { "type": "integer" },
+        "slideCount": { "type": "integer" },
+        "group": { "type": "integer" },
+        "isChorus": { "type": "boolean" },
+        "confidence": { "type": "number" },
+        "switched": { "type": "boolean" },
+        "auto": { "type": "boolean" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["type", "protocolVersion", "installed", "running", "model"],
       "properties": {
         "type": { "const": "status" },
@@ -28,6 +55,11 @@
         "speculativePreview": { "type": "boolean" },
         "speculativeAutoPaused": { "type": "boolean" },
         "smartDedupe": { "type": "boolean" },
+        "quoteMatcher": { "type": "boolean" },
+        "language": { "enum": ["en", "ml", "ml-service"] },
+        "mlInstalled": { "type": "boolean" },
+        "diagnosticsAvailable": { "type": "boolean" },
+        "diagnostics": { "type": "boolean" },
         "error": { "type": ["string", "null"] },
         "exitCode": { "type": ["number", "null"] }
       }
@@ -88,6 +120,12 @@
         "pinnedContext": { "type": ["object", "null"] },
         "pass1Only": { "type": "boolean" },
         "lowEnglishness": { "type": "boolean" },
+        "altText": { "type": "string" },
+        "altLang": { "type": "string" },
+        "altRoman": { "type": "string" },
+        "altRoman2": { "type": "string" },
+        "altText2": { "type": "string" },
+        "displayText": { "type": "string" },
         "trace": { "type": ["object", "null"] }
       }
     },
@@ -118,6 +156,9 @@
               "malayalamText": { "type": "string" },
               "confidence": { "type": "number" },
               "matchType": { "type": "string" },
+              "cardType": { "enum": ["explicit", "quoted"] },
+              "autoPresentAllowed": { "type": "boolean" },
+              "replacesRefKey": { "type": ["string", "null"] },
               "eventType": { "enum": ["candidate", "confirmed"] },
               "evidenceText": { "type": "string" }
             }

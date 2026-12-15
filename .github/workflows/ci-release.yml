@@ -39,6 +39,8 @@ jobs:
           Write-Host "[OK] VV_RELEASE=1 -> parser=v2"
 
       - name: Release leak & hygiene check
+        # Public-repo hygiene only: the private dev repo tracks benchmark and test data on purpose
+        if: github.repository == 'joel-devbox/voice-assist-for-verseview'
         shell: pwsh
         run: |
           $tracked = git ls-files
@@ -90,7 +92,7 @@ jobs:
   build-release:
     name: Build Windows Installer, Portable ZIP & SHA256SUMS
     needs: test-and-hygiene
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'joel-devbox/voice-assist-for-verseview' && startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     steps:
       - name: Checkout repository

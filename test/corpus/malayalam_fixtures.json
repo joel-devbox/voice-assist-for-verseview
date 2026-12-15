@@ -1,0 +1,485 @@
+[
+  {
+    "category": "ml_script",
+    "description": "Canonical Malayalam: Matthew 1st chapter 3rd verse, ordinal forms",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "മത്തായി ഒന്നാം അധ്യായം മൂന്നാം വാക്യം",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Matthew 1:3"
+    ],
+    "id": "ml_script_matthew_1_3"
+  },
+  {
+    "category": "ml_script",
+    "description": "Bare book + cardinal numbers, no chapter/verse keywords (IndicConformer writes numbers as words)",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "യോഹന്നാൻ മൂന്ന് പതിനാറ്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "John 3:16"
+    ],
+    "id": "ml_script_john_3_16_bare"
+  },
+  {
+    "category": "ml_script",
+    "description": "Full ordinal form with അധ്യായം / വാക്യം keywords",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "യോഹന്നാൻ മൂന്നാം അധ്യായം പതിനാറാം വാക്യം",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "John 3:16"
+    ],
+    "id": "ml_script_john_3_16_full"
+  },
+  {
+    "category": "psalm_prenumber",
+    "description": "Pre-numbered Psalm: 24th Psalm, 4th verse (number before book name)",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "ഇരുപത്തിനാലാം സങ്കീർത്തനം നാലാം വാക്യം",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Psalms 24:4"
+    ],
+    "id": "ml_psalm_prenumber_24_4"
+  },
+  {
+    "category": "ml_script",
+    "description": "Psalm 119:105 - hundreds compounds നൂറ്റിപ്പത്തൊമ്പത് (119) and നൂറ്റിയഞ്ച് (105)",
+    "events": [
+      {
+        "tEnd": 5,
+        "tStart": 1,
+        "text": "സങ്കീർത്തനം നൂറ്റിപ്പത്തൊമ്പതാം അധ്യായം നൂറ്റിയഞ്ചാം വാക്യം",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Psalms 119:105"
+    ],
+    "id": "ml_psalm_119_105"
+  },
+  {
+    "category": "range",
+    "description": "Range with മുതൽ / വരെ (from / to)",
+    "events": [
+      {
+        "tEnd": 5,
+        "tStart": 1,
+        "text": "റോമർ എട്ടാം അധ്യായം ഇരുപത്തെട്ട് മുതൽ മുപ്പത് വരെ",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Romans 8:28-30"
+    ],
+    "id": "ml_range_romans_8_28_30"
+  },
+  {
+    "category": "numbered_book",
+    "description": "Numbered book with Malayalam ordinal prefix ഒന്ന്",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "ഒന്ന് കൊരിന്ത്യർ പതിമൂന്ന് നാല്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "1 Corinthians 13:4"
+    ],
+    "id": "ml_numbered_1cor_13_4"
+  },
+  {
+    "category": "numbered_book",
+    "description": "Numbered book രണ്ട് + teen number പതിനാറ്",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "രണ്ട് തിമൊഥെയൊസ് മൂന്ന് പതിനാറ്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "2 Timothy 3:16"
+    ],
+    "id": "ml_numbered_2tim_3_16"
+  },
+  {
+    "category": "manglish",
+    "description": "Manglish book + unit numbers (within old 1-10 map, regression guard)",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "mathai onnu moonnu",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Matthew 1:3"
+    ],
+    "id": "manglish_matthew_1_3"
+  },
+  {
+    "category": "manglish",
+    "description": "Manglish teen number pathinaaru = 16 (needs the extended Manglish map)",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "yohannan moonnu pathinaaru",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "John 3:16"
+    ],
+    "id": "manglish_john_3_16"
+  },
+  {
+    "category": "manglish",
+    "description": "Manglish joined compound irupathimoonnu = 23",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "sankeerthanam irupathimoonnu onnu",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Psalms 23:1"
+    ],
+    "id": "manglish_psalm_23_1"
+  },
+  {
+    "category": "manglish",
+    "description": "Manglish irupathiyettu = 28 (tens prefix + y-linked unit)",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "romar ettu irupathiyettu",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Romans 8:28"
+    ],
+    "id": "manglish_romans_8_28"
+  },
+  {
+    "category": "range",
+    "description": "Manglish range with muthal / vare",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "romar ettu irupathiyettu muthal muppathu vare",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Romans 8:28-30"
+    ],
+    "id": "manglish_range_romans_8_28_30"
+  },
+  {
+    "category": "code_mixed",
+    "description": "English book name with Malayalam number words",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "Matthew ഒന്ന് മൂന്ന്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Matthew 1:3"
+    ],
+    "id": "code_mixed_en_book_ml_numbers"
+  },
+  {
+    "category": "code_mixed",
+    "description": "Malayalam book name with English chapter/verse wording (bilingual mode English transcript shape)",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "മത്തായി chapter one verse three",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Matthew 1:3"
+    ],
+    "id": "code_mixed_ml_book_en_numbers"
+  },
+  {
+    "category": "code_mixed_transliterated",
+    "description": "English reference transliterated by Malayalam ASR (ചാപ്റ്റർ/വേഴ്സ്/വൺ/ത്രീ). EXPECTED TO FAIL until transliterated keyword + number seeds are merged and verified against real transcripts; kept as a tracking fixture for the code-mixing gap",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "മത്തായി ചാപ്റ്റർ വൺ വേഴ്സ് ത്രീ",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Matthew 1:3"
+    ],
+    "id": "code_mixed_transliterated_english"
+  },
+  {
+    "category": "context_followup",
+    "description": "Book+chapter established, then verse-only follow-up അഞ്ചാം വാക്യം resolves via context",
+    "events": [
+      {
+        "tEnd": 3.5,
+        "tStart": 1,
+        "text": "നമുക്ക് യോഹന്നാൻ മൂന്നാം അധ്യായം നോക്കാം",
+        "type": "final"
+      },
+      {
+        "tEnd": 6.5,
+        "tStart": 5,
+        "text": "പതിനാറാം വാക്യം",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "John 3:16"
+    ],
+    "id": "ml_context_verse_followup"
+  },
+  {
+    "category": "context_followup",
+    "description": "Chapter change without repeating the book name",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "റോമർ എട്ട് ഇരുപത്തെട്ട്",
+        "type": "final"
+      },
+      {
+        "tEnd": 8,
+        "tStart": 6,
+        "text": "ഒമ്പതാം അധ്യായം ഒന്നാം വാക്യം",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Romans 8:28",
+      "Romans 9:1"
+    ],
+    "id": "ml_context_chapter_change"
+  },
+  {
+    "category": "ml_script",
+    "description": "Genesis bare form",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "ഉല്പത്തി ഒന്ന് ഒന്ന്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Genesis 1:1"
+    ],
+    "id": "ml_script_genesis_1_1"
+  },
+  {
+    "category": "ml_script",
+    "description": "Isaiah with tens compound നാൽപ്പത്തൊന്ന് = 41",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "യെശയ്യാവ് നാൽപ്പത്തൊന്ന് പത്ത്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Isaiah 41:10"
+    ],
+    "id": "ml_script_isaiah_41_10"
+  },
+  {
+    "category": "ml_script",
+    "description": "Philippians teen verse",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "ഫിലിപ്പിയർ നാല് പതിമൂന്ന്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Philippians 4:13"
+    ],
+    "id": "ml_script_philippians_4_13"
+  },
+  {
+    "category": "ml_script",
+    "description": "Acts with long Malayalam book name",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "അപ്പൊസ്തലന്മാരുടെ പ്രവൃത്തികൾ ഒന്ന് എട്ട്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Acts 1:8"
+    ],
+    "id": "ml_script_acts_1_8"
+  },
+  {
+    "category": "ml_script",
+    "description": "Revelation with tens numbers",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "വെളിപ്പാട് ഇരുപത്തിരണ്ട് ഇരുപത്",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Revelation 22:20"
+    ],
+    "id": "ml_script_revelation_22_20"
+  },
+  {
+    "category": "range",
+    "description": "Short range with മുതൽ / വരെ",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "യോഹന്നാൻ മൂന്ന് പതിനാറ് മുതൽ പതിനേഴ് വരെ",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "John 3:16-17"
+    ],
+    "id": "ml_range_john_3_16_17"
+  },
+  {
+    "category": "ml_digits",
+    "description": "Malayalam digits ൧:൩ (parser robustness; IndicConformer normally outputs words)",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "മത്തായി ൧:൩",
+        "type": "final"
+      }
+    ],
+    "expected": [
+      "Matthew 1:3"
+    ],
+    "id": "ml_digits_matthew_1_3"
+  },
+  {
+    "category": "hard_negative",
+    "description": "Casual Malayalam with number words but no book name must never fire",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "ഇന്ന് മൂന്ന് പേർ വന്നു നാല് പേർ പോയി",
+        "type": "final"
+      }
+    ],
+    "expected": [],
+    "id": "ml_negative_casual_numbers"
+  },
+  {
+    "category": "hard_negative",
+    "description": "Book/person name with no numeric slot must never fire",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "യോഹന്നാൻ വന്നു എന്ന് പറഞ്ഞു",
+        "type": "final"
+      }
+    ],
+    "expected": [],
+    "id": "ml_negative_book_no_slot"
+  },
+  {
+    "category": "hard_negative",
+    "description": "Worship line with ആയിരം (thousand, outside 1-176) must never fire",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "ആയിരം നന്ദി ദൈവത്തിന് സ്തോത്രം",
+        "type": "final"
+      }
+    ],
+    "expected": [],
+    "id": "ml_negative_worship_thousand"
+  },
+  {
+    "category": "hard_negative",
+    "description": "Psalm mentioned as a song, no numbers, must never fire",
+    "events": [
+      {
+        "tEnd": 3,
+        "tStart": 1,
+        "text": "നമുക്ക് ഒരു സങ്കീർത്തനം പാടാം",
+        "type": "final"
+      }
+    ],
+    "expected": [],
+    "id": "ml_negative_psalm_sing"
+  },
+  {
+    "category": "hard_negative",
+    "description": "English casual 'John came at 3' in ML/bilingual mode must never fire John 3:x",
+    "events": [
+      {
+        "tEnd": 4,
+        "tStart": 1,
+        "text": "John came at 3 and spoke to everyone",
+        "type": "final"
+      }
+    ],
+    "expected": [],
+    "id": "ml_negative_english_john_came_at_3"
+  }
+]

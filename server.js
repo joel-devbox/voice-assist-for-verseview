@@ -9,6 +9,7 @@ const { exec } = require('node:child_process');
 const bibleStore = require('./lib/bibleStore');
 const vvClient = require('./lib/verseviewClient');
 const StreamAsrManager = require('./lib/streamAsrManager');
+const SongSession = require('./lib/songs/songSession');
 const { checkRequestSecurity } = require('./lib/httpSecurity');
 const { exportWebVtt, exportSrt, writeServerExportFile } = require('./lib/subtitleCodec');
 const { recordFeedback, exportLogsZip } = require('./lib/supportLogs');
@@ -45,6 +46,13 @@ function broadcastSse(payload) {
 }
 
 asrManager.on('event', broadcastSse);
+
+// Experimental, off by default: nothing of the song follower runs (or touches songs.db) until it is enabled.
+let worshipEnabled = process.env.VV_WORSHIP === '1';
+const songSession = new SongSession({ client: vvClient });
+asrManager.songSession = songSession;
+songSession.on('song', broadcastSse);
+songSession.on('state', (status) => broadcastSse({ type: 'worship', worship: status }));
 
 function sendJson(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -171,7 +179,20 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.smartDedupe === 'boolean') {
         asrManager.setSmartDedupe(body.smartDedupe);
       }
-      return sendJson(res, 200, { ok: true, status: asrManager.getStatus() });
+      if (typeof body.quoteMatcher === 'boolean') {
+        asrManager.setQuoteMatcher(body.quoteMatcher);
+      }
+      if (typeof body.diagnostics === 'boolean') {
+        asrManager.setDiagnostics(body.diagnostics);
+      }
+      if (typeof body.worshipEnabled === 'boolean') {
+        worshipEnabled = body.worshipEnabled;
+        if (!worshipEnabled) songSession.stop();
+      }
+      if (typeof body.language === 'string' && (body.language === 'en' || body.language === 'ml' || body.language === 'ml-service')) {
+        asrManager.setLanguage(body.language);
+      }
+      return sendJson(res, 200, { ok: true, status: asrManager.getStatus(), worshipEnabled });
     }
 
     if (req.method === 'POST' && urlPath === '/api/context/reset') {
@@ -223,7 +244,7 @@ const server = http.createServer(async (req, res) => {
         pinHint: auth.pin || '',
         asrInstalled: asrManager.isInstalled(),
         sessionToken: SESSION_TOKEN,
-        appVersion: PKG.version || '1.0.0-rc.2',
+        appVersion: PKG.version || '1.0.0-rc.3',
         parser: st.parser || 'v2',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
         secondaryBible: bibleStore.secondaryVersionName || null,
@@ -250,7 +271,7 @@ const server = http.createServer(async (req, res) => {
       }
       const st = asrManager.getStatus();
       const out = exportLogsZip({
-        appVersion: PKG.version || '1.0.0-rc.2',
+        appVersion: PKG.version || '1.0.0-rc.3',
         parser: st.parser || 'v2',
         model: st.model || '',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
@@ -286,6 +307,34 @@ const server = http.createServer(async (req, res) => {
       asrManager.setContext({ bookNum, chNum, verseNum });
       asrManager.setLiveRef({ bookNum, chNum, verseNum });
       return sendJson(res, 200, { ok: true, response: out });
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/worship') {
+      return sendJson(res, 200, { ok: true, enabled: worshipEnabled, worship: songSession.status() });
+    }
+
+    if (req.method === 'POST' && urlPath.startsWith('/api/worship/') && !worshipEnabled) {
+      return sendJson(res, 403, { ok: false, error: 'Worship mode is an experimental feature. Enable it in About.' });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/worship/events') {
+      const { host, port, pin } = parsedPostBody;
+      const events = await songSession.listEvents({ host, port, pin });
+      return sendJson(res, 200, { ok: true, events: events.map((e) => ({ id: e.id, name: e.name, date: e.date, itemCount: e.itemCount })) });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/worship/start') {
+      const { eventId, autoSwitch, host, port, pin } = parsedPostBody;
+      const worship = await songSession.start({ eventId: String(eventId || ''), autoSwitch: Boolean(autoSwitch), conn: { host, port, pin } });
+      return sendJson(res, 200, { ok: true, worship });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/worship/stop') {
+      return sendJson(res, 200, { ok: true, worship: songSession.stop() });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/worship/auto') {
+      return sendJson(res, 200, { ok: true, worship: songSession.setAutoSwitch(Boolean(parsedPostBody.autoSwitch)) });
     }
 
     if (req.method === 'POST' && urlPath === '/api/verseview/control') {

@@ -12,6 +12,7 @@ let prevSermonContext = null;
 let pinnedSermonContext = null;
 let eventSource = null;
 let sessionToken = '';
+let diagnosticsOn = false; // developer diagnostics (per-engine text); the server never enables this in release builds
 const transcriptModel = new window.TranscriptDisplay.TranscriptDisplayModel();
 
 function apiPost(url, payload = {}) {
@@ -84,7 +85,7 @@ async function loadInitialConfig() {
     if (aboutMeta) {
       const sec = cfg.secondaryBible ? ` + ${cfg.secondaryBible}` : ' (Single version)';
       aboutMeta.innerHTML = `
-        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.2'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
+        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.3'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
         <div><strong>VerseVIEW Bibles:</strong> ${cfg.primaryBible || 'English (KJV)'}${sec}</div>
       `;
     }
@@ -212,7 +213,7 @@ function setListeningUi(running, deviceName, sourceLabel) {
     if (startGuardTimer) { clearTimeout(startGuardTimer); startGuardTimer = null; }
     setMicStatus('off');
     updateListenButton('idle');
-    $('interimLine').textContent = 'Idle. Click "Start Listening" or type a test phrase above.';
+    $('interimLine').textContent = 'Idle. Select an audio input and click "Start Listening".';
     $('vuBar').style.width = '0%';
   }
 }
@@ -248,11 +249,18 @@ function connectEventStream() {
         micLive = true;
       }
       setListeningUi(msg.running, msg.device, msg.sourceLabel);
-      if (msg.model) {
+      if (msg.model && $('engineBadge')) {
         $('engineBadge').textContent = msg.model;
       }
       if ($('pass1OnlyBadge')) {
-        $('pass1OnlyBadge').style.display = msg.pass1Only ? 'inline-flex' : 'none';
+        $('pass1OnlyBadge').style.display = (msg.diagnosticsAvailable && msg.pass1Only) ? 'inline-flex' : 'none';
+      }
+      if (typeof msg.language === 'string' && $('languageSelect')) {
+        const uiLang = msg.language === 'en' ? 'en' : 'ml-service';
+        if ($('languageSelect').value !== uiLang) $('languageSelect').value = uiLang;
+        if ($('mlInstallHint')) {
+          $('mlInstallHint').style.display = (uiLang === 'ml-service' && msg.mlInstalled === false) ? 'inline-flex' : 'none';
+        }
       }
       const pBadge = $('powerWarnBadge');
       if (pBadge && msg.power) {
@@ -270,6 +278,31 @@ function connectEventStream() {
       if (typeof msg.speculativePreview === 'boolean' && $('speculativePreviewToggle')) {
         $('speculativePreviewToggle').checked = msg.speculativePreview;
       }
+      if (typeof msg.diagnosticsAvailable === 'boolean') {
+        diagnosticsOn = Boolean(msg.diagnostics);
+        if ($('diagnoseBtn')) {
+          $('diagnoseBtn').style.display = msg.diagnosticsAvailable ? '' : 'none';
+          $('diagnoseBtn').classList.toggle('active', diagnosticsOn);
+          $('diagnoseBtn').textContent = diagnosticsOn ? 'Diagnose: on' : 'Diagnose';
+        }
+        if ($('manualTestBar')) {
+          $('manualTestBar').style.display = msg.diagnosticsAvailable ? '' : 'none';
+        }
+        if ($('whyNotRow')) {
+          $('whyNotRow').style.display = msg.diagnosticsAvailable ? 'flex' : 'none';
+          if (!msg.diagnosticsAvailable) {
+            showWhyNot = false;
+            if ($('whyNotToggle')) $('whyNotToggle').checked = false;
+          }
+        }
+        if ($('engineBadge')) {
+          $('engineBadge').style.display = msg.diagnosticsAvailable ? 'inline-flex' : 'none';
+        }
+        if (!diagnosticsOn && $('altTranscript')) {
+          $('altTranscript').innerHTML = '';
+          $('altTranscript').style.display = 'none';
+        }
+      }
       if ('prevContext' in msg) {
         prevSermonContext = msg.prevContext;
       }
@@ -280,6 +313,11 @@ function connectEventStream() {
         sermonContext = msg.context;
         updateContextBadge();
       }
+      return;
+    }
+
+    if (msg.type === 'song' || msg.type === 'worship') {
+      if (window.worshipUi) window.worshipUi.onMessage(msg);
       return;
     }
 
@@ -322,14 +360,16 @@ function connectEventStream() {
 
     if (msg.type === 'final') {
       if (!isListening && msg.source !== 'manual') return;
-      $('interimLine').textContent = isListening ? 'Listening...' : 'Idle. Click "Start Listening" or type a test phrase above.';
+      $('interimLine').textContent = isListening ? 'Listening...' : 'Idle. Select an audio input and click "Start Listening".';
       transcriptModel.onFinal({
-        text: msg.text,
+        text: msg.displayText || msg.text,
         tAudio: msg.tAudio ?? (Date.now() / 1000),
         audioDurSec: msg.audioDurSec ?? null,
         tSpeechEnd: msg.tSpeechEnd ?? null,
         trace: msg.trace,
       });
+      if (msg.altText) addAltTranscriptLine(msg.altText, msg.text, msg.altRoman, msg.altRoman2);
+      else if (msg.displayText && /[\u0D00-\u0D7F]/.test(msg.text || '')) addAltTranscriptLine(msg.text, null);
       if ($('pass1OnlyBadge') && msg.pass1Only) {
         $('pass1OnlyBadge').style.display = 'inline-flex';
       }
@@ -337,10 +377,10 @@ function connectEventStream() {
         $('nonEngBadge').style.display = msg.lowEnglishness ? 'inline-flex' : 'none';
       }
       renderTranscript();
-      // Drop any stale unconfirmed provisional preview cards once Pass-2 final arrives
-      const hadProv = detectedVerses.some((v) => v.eventType === 'candidate');
+      // Drop any stale unconfirmed Pass-1 provisional preview cards once Pass-2 final arrives (keep quoted cards)
+      const hadProv = detectedVerses.some((v) => v.eventType === 'candidate' && v.cardType !== 'quoted');
       if (hadProv) {
-        detectedVerses = detectedVerses.filter((v) => v.eventType !== 'candidate');
+        detectedVerses = detectedVerses.filter((v) => !(v.eventType === 'candidate' && v.cardType !== 'quoted'));
         renderVerseQueue();
       }
       if ('prevContext' in msg) prevSermonContext = msg.prevContext;
@@ -414,6 +454,35 @@ async function presentVerse(v, cardEl) {
   }
 }
 
+// Malayalam recognition output (ml-service mode): display-only, newest first. Shows the Malayalam script and, in grey,
+// what the English engines heard, so nothing is hidden when the transcript above shows Manglish instead.
+function addAltTranscriptLine(mlText, englishText, romanA, romanB) {
+  if (!diagnosticsOn) return;
+  const box = $('altTranscript');
+  if (!box) return;
+  box.style.display = 'block';
+  const line = document.createElement('div');
+  line.className = 'alt-line';
+  const ts = new Date().toLocaleTimeString([], { hour12: false });
+  line.textContent = `[${ts}] ${mlText}`;
+  // Manglish of both Malayalam engines (B only exists when the optional SraVaani engine is installed).
+  for (const [label, txt] of [['A', romanA], ['B', romanB]]) {
+    if (!txt) continue;
+    const r = document.createElement('div');
+    r.className = 'alt-en';
+    r.textContent = `${label} (Manglish): ${txt}`;
+    line.appendChild(r);
+  }
+  if (englishText && englishText !== mlText) {
+    const en = document.createElement('div');
+    en.className = 'alt-en';
+    en.textContent = `EN engines: ${englishText}`;
+    line.appendChild(en);
+  }
+  box.insertBefore(line, box.firstChild);
+  while (box.children.length > 40) box.removeChild(box.lastChild);
+}
+
 function renderTranscript() {
   const container = $('transcriptLog');
   if (!container) return;
@@ -477,10 +546,13 @@ function addDetectedMatches(matches) {
   if (!matches || matches.length === 0) return;
 
   for (const m of matches) {
-    const key = `${m.bookNum}:${m.chNum}:${m.verseNum}`;
-    detectedVerses = detectedVerses.filter(
-      (item) => `${item.bookNum}:${item.chNum}:${item.verseNum}` !== key
-    );
+    const key = `${m.bookNum}:${m.chNum}:${m.verseNum}${m.verseEnd ? '-' + m.verseEnd : ''}`;
+    detectedVerses = detectedVerses.filter((item) => {
+      const itemKey = `${item.bookNum}:${item.chNum}:${item.verseNum}${item.verseEnd ? '-' + item.verseEnd : ''}`;
+      if (itemKey === key) return false;
+      if (m.replacesRefKey && itemKey === m.replacesRefKey) return false;
+      return true;
+    });
     detectedVerses.unshift(m);
   }
   detectedVerses = detectedVerses.slice(0, 20);
@@ -491,6 +563,7 @@ function addDetectedMatches(matches) {
   if (
     $('autoPresentToggle').checked &&
     top.eventType === 'confirmed' &&
+    top.matchType !== 'quoted_whole_bible' &&
     (top.confidence || 0) >= 0.8
   ) {
     const topCard = $('verseQueue').querySelector('.verse-card');
@@ -509,6 +582,7 @@ function renderVerseQueue() {
   container.innerHTML = '';
   let confirmedIdx = 0;
   detectedVerses.forEach((v) => {
+    const isQuoted = v.cardType === 'quoted';
     const isProvisional = v.eventType === 'candidate';
     const card = document.createElement('div');
     card.className = isProvisional ? 'verse-card provisional' : 'verse-card';
@@ -517,9 +591,10 @@ function renderVerseQueue() {
     if (!isProvisional) confirmedIdx++;
     const pct = Math.round((v.confidence || 0.8) * 100);
     const showDebug = Boolean($('whyNotToggle')?.checked);
+    const quotedPrefix = isQuoted ? 'Quoted · ' : '';
     const badgeText = isProvisional
-      ? (showDebug ? `Preview · ${v.matchType} · ${pct}%` : `Preview · ${pct}%`)
-      : (showDebug ? `${v.matchType} · ${pct}%` : `${pct}%`);
+      ? (showDebug ? `${quotedPrefix}Preview · ${v.matchType} · ${pct}%` : `${quotedPrefix}Preview · ${pct}%`)
+      : (showDebug ? `${quotedPrefix}${v.matchType} · ${pct}%` : `${quotedPrefix}${pct}%`);
     const currentVNum = v.activeVerse || v.verseNum;
     const activeEntry =
       Array.isArray(v.rangeVerses) && v.rangeVerses.length > 1
@@ -723,6 +798,18 @@ $('quitAppBtn').addEventListener('click', async () => {
   try { window.close(); } catch {}
 });
 
+if ($('languageSelect')) {
+  $('languageSelect').addEventListener('change', async (e) => {
+    const lang = e.target.value === 'ml-service' ? 'ml-service' : 'en';
+    try { localStorage.setItem('vv_language', lang); } catch {}
+    try {
+      await apiPost('/api/settings', { language: lang });
+    } catch (err) {
+      $('interimLine').textContent = `Language switch error: ${err.message}`;
+    }
+  });
+}
+
 $('manualParseBtn').addEventListener('click', async () => {
   const val = $('manualInput').value.trim();
   if (!val) return;
@@ -741,6 +828,10 @@ $('manualInput').addEventListener('keydown', (e) => {
 $('clearTranscriptBtn').addEventListener('click', () => {
   transcriptModel.clear();
   $('transcriptLog').innerHTML = '';
+  if ($('altTranscript')) {
+    $('altTranscript').innerHTML = '';
+    $('altTranscript').style.display = 'none';
+  }
 });
 
 $('clearVersesBtn').addEventListener('click', () => {
@@ -828,6 +919,10 @@ async function exportSubtitles(format) {
     $('interimLine').textContent = `Export error: ${err.message}`;
   }
 }
+
+$('diagnoseBtn')?.addEventListener('click', async () => {
+  await apiPost('/api/settings', { diagnostics: !diagnosticsOn });
+});
 
 $('exportMenu')?.addEventListener('change', async (e) => {
   const val = e.target.value;

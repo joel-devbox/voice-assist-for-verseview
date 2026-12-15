@@ -309,6 +309,260 @@
       "provisional": true,
       "requiresSlot": true,
       "latent": true
+    },
+    "അങ്കീർത്തനം": {
+      "bookNum": 19,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Psalms",
+      "weight": 0.66
+    },
+    "ഉൽപ്പത്തി": {
+      "bookNum": 1,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Genesis",
+      "weight": 0.7
+    },
+    "കൊരിന്ത്യർ": {
+      "bookNum": 46,
+      "familyBase": "കൊരിന്ത്യർ",
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "1 Corinthians",
+      "weight": 0.7
+    },
+    "ജോഹന്നാൻ": {
+      "bookNum": 43,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "John",
+      "weight": 0.68
+    },
+    "മതായി": {
+      "bookNum": 40,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Matthew",
+      "weight": 0.8
+    },
+    "മത്തയി": {
+      "bookNum": 40,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Matthew",
+      "weight": 0.72
+    },
+    "മാത്തായി": {
+      "bookNum": 40,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Matthew",
+      "weight": 0.7
+    },
+    "മർക്കോസ്": {
+      "bookNum": 41,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Mark",
+      "weight": 0.66
+    },
+    "യാക്കോബ്": {
+      "bookNum": 59,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "James",
+      "weight": 0.64
+    },
+    "യെശയ്യാവ്": {
+      "bookNum": 23,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Isaiah",
+      "weight": 0.68
+    },
+    "യോഹനാൻ": {
+      "bookNum": 43,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "John",
+      "weight": 0.8
+    },
+    "യോഹന്നാൻ": {
+      "bookNum": 43,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "John",
+      "weight": 0.64
+    },
+    "രോമർ": {
+      "bookNum": 45,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Romans",
+      "weight": 0.76
+    },
+    "ലൂക്കോസ്": {
+      "bookNum": 42,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Luke",
+      "weight": 0.66
+    },
+    "വെളിപ്പാട്": {
+      "bookNum": 66,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Revelation",
+      "weight": 0.64
+    },
+    "സംഗീർത്തനം": {
+      "bookNum": 19,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Psalms",
+      "weight": 0.78
+    },
+    "സങ്കീർത്തനം": {
+      "bookNum": 19,
+      "latent": true,
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Psalms",
+      "weight": 0.62
+    },
+    "ഏഴസണം": {
+      "bookNum": 19,
+      "latent": true,
+      "provisional": true,
+      "neverPromote": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "target": "Psalms",
+      "weight": 0.68
     }
   },
   "keywords": {
@@ -398,6 +652,71 @@
       ],
       "provisional": true,
       "requiresSlot": true
+    },
+    "വാക്കിയം": {
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "tag": "KW_VERSE",
+      "target": "verse",
+      "weight": 0.72
+    },
+    "വാക്യങ്ങൾ": {
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "tag": "KW_VERSE",
+      "target": "verse",
+      "weight": 0.85
+    },
+    "വാക്യത്തിലെ": {
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "tag": "KW_VERSE",
+      "target": "verse",
+      "weight": 0.78
+    },
+    "വേഴ്സ": {
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "tag": "KW_VERSE",
+      "target": "verse",
+      "weight": 0.7
+    },
+    "വേഴ്സ്": {
+      "provisional": true,
+      "requiresSlot": true,
+      "sessions": [
+        "s1"
+      ],
+      "speakers": [
+        "spk1"
+      ],
+      "tag": "KW_VERSE",
+      "target": "verse",
+      "weight": 0.8
     }
   }
 }

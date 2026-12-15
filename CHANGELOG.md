@@ -2,6 +2,20 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.3] - 2026-12-15 (Pre-Release)
+### Added
+- **In-app language selector** (`English` / `Malayalam + English (Beta)`) with persisted choice and missing-model status hint.
+- **Clean release UI (`VV_RELEASE=1`):** Hides developer-only controls (manual test bar, About "Why not?" diagnostics toggle, Diagnose button, and internal engine badges) from live church operators.
+- **Optional second Malayalam speech engine (SraVaani-1.0).** When `sherpa-onnx-sravaani-ml-ctc-int8` is installed (`node scripts/download-malayalam-model.js --sravaani`, about 658 MB; `VV_SRAVAANI=0` turns it off) the Malayalam service decodes each utterance with both engines and parses both transcripts, each in its own stream. On the 12 Gemini-annotated sermon chunks this found 10 of 18 spoken references instead of 7 (details in `docs/malayalam-model-evaluation.md`). Costs about 0.05 s extra latency and 0.7 GB of memory; no new Python packages.
+- **Experimental Worship mode (songs, opt-in):** Off by default (`About` -> `Enable experimental Worship mode`); follows scheduled VerseVIEW event songs and suggests (or optionally switches) the active slide. Zero CPU when off.
+- **Updated About & Privacy docs** listing IndicConformer-ml and SraVaani-1.0 third-party licences and offline model behavior.
+### Fixed
+- **Wrong verse could be Auto-Presented when a preacher restates or changes a chapter.** "Open to Acts chapter 2." then "2 verse 38." now gives Acts 2:38 only; "John chapter 3." then "Thirteen verse four." gives John 13:4; a newer complete reference ("Turn to Psalm 5." then "Psalm 46 verse 1.") is never combined with the older chapter.
+- **An invalid chapter no longer attaches to the previous book.** "Open to Romans chapter 18." followed by "8 verse 1." gives Romans 8:1, never a Psalms verse; "Hebrews chapter 53 verse 5" no longer falls back onto the old chapter.
+- **Numbered books split across two utterances** ("first" then "Corinthians 13 verse 4") are still recognised, while a number ending one sentence is never glued onto the next book ("Genesis 1." then "John 3:16" is John, not 1 John).
+- **Bare "verse N" is only Auto-Presented when the context is clear.** After a minute of silence, or straight after an uncued reference to a different book, it becomes an operator card instead.
+- Reading verses in sequence ("Verse 6." then "Verse 7.") keeps resolving against the current chapter.
+
 ## [1.0.0-rc.2] - Unreleased (Pre-Release)
 ### Changed since rc.1
 - All launchers, scripts and the native launcher use the **Voice Assist** name (`VoiceAssist.exe`, `Install/Start/Stop/Uninstall Voice Assist.bat`).

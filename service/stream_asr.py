@@ -1,4 +1,4 @@
-"""
+﻿"""
 Two-Pass Offline Streaming ASR for Voice Assist for VerseVIEW:
   Pass 1 (Live Preview + Endpointing): sherpa-onnx streaming Zipformer int8 (CPU, ~50ms)
   Pass 2 (End-of-Utterance Self-Correction): persistent in-memory faster-whisper
@@ -28,6 +28,11 @@ import wave
 
 import numpy as np
 import sounddevice as sd
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
@@ -133,27 +138,70 @@ _PRIORITY_REF_RE = re.compile(
 )
 
 
-def _is_priority_utterance(text):
-    return bool(text and _PRIORITY_REF_RE.search(text))
+from malayalam_asr import (
+    MalayalamPartialDecoder,
+    RmsEndpointer,
+    build_malayalam_recognizer,
+    build_sravaani_recognizer,
+    decode_utterance as decode_ml_utterance,
+    decode_sravaani_utterance,
+    dedupe_overlap_words as dedupe_ml_overlap_words,
+    route_ml_service_utterance,
+    is_clearly_english,
+    has_complete_ref_hint_ml,
+    is_priority_utterance_ml,
+    MODEL_LABEL as ML_MODEL_LABEL,
+)
 
-# Lightweight regex hint for adaptive endpointing (0.4s silence after complete explicit reference)
+
+def _is_priority_utterance(text):
+    return bool(text and (_PRIORITY_REF_RE.search(text) or is_priority_utterance_ml(text)))
+
+# Lightweight regex hint for adaptive endpointing (0.4s silence after complete explicit reference).
+# "verse" alone is NOT complete: closing there would split "Romans chapter eight verse | twenty eight" and the short
+# leftover "twenty eight" is then misheard (e.g. "It was done").
+_NUM_WORDS = (
+    r"(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN|"
+    r"SIXTEEN|SEVENTEEN|EIGHTEEN|NINETEEN|TWENTY|THIRTY|FORTY|FIFTY)"
+)
 _COMPLETE_REF_HINT_RE = re.compile(
     r"\b(?:GENESIS|EXODUS|LEVITICUS|NUMBERS|DEUTERONOMY|JOSHUA|JUDGES|RUTH|SAMUEL|KINGS|CHRONICLES|"
     r"EZRA|NEHEMIAH|ESTHER|JOB|PSALMS?|PROVERBS?|ECCLESIASTES|SOLOMON|ISAIAH|JEREMIAH|LAMENTATIONS|"
     r"EZEKIEL|DANIEL|HOSEA|JOEL|AMOS|OBADIAH|JONAH|MICAH|NAHUM|HABAKKUK|ZEPHANIAH|HAGGAI|ZECHARIAH|"
     r"MALACHI|MATTHEW|MARK|LUKE|JOHN|ACTS|ROMANS|CORINTHIANS|GALATIANS|EPHESIANS|PHILIPPIANS|"
     r"COLOSSIANS|THESSALONIANS|TIMOTHY|TITUS|PHILEMON|HEBREWS|JAMES|PETER|JUDE|REVELATIONS?)\b"
-    r".{0,24}\b(?:VERSE|VERSES|\d+\s*:\s*\d+|\d+\s+\d+|"
-    r"(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN|"
-    r"SIXTEEN|SEVENTEEN|EIGHTEEN|NINETEEN|TWENTY|THIRTY|FORTY|FIFTY)\s+"
-    r"(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN|"
-    r"SIXTEEN|SEVENTEEN|EIGHTEEN|NINETEEN|TWENTY|THIRTY|FORTY|FIFTY))\b",
+    r".{0,24}\b(?:VERSES?\s+(?:\d+|" + _NUM_WORDS + r")|\d+\s*:\s*\d+|\d+\s+\d+|"
+    + _NUM_WORDS + r"\s+" + _NUM_WORDS + r")\b",
     re.IGNORECASE,
 )
 
+# A reference that stops right after "verse" / "chapter" / "chapter N" is unfinished: the number follows after a short pause.
+# "chapter <any one or two words>" also counts, because Malayalam-accented numbers come out as "ETTA", "MOONAM", ...
+_INCOMPLETE_REF_TAIL_RE = re.compile(
+    r"(?:\b(?:VERSES?|CHAPTERS?|VS)|\bCHAPTER\s+[A-Z0-9-]+(?:\s+[A-Z0-9-]+)?)\s*[.,]?\s*$",
+    re.IGNORECASE,
+)
+_HOLD_AFTER_KEYWORD_SEC = 1.8
+_HOLD_AFTER_CHAPTER_NUM_SEC = 1.2
+
+
+def _hold_for_incomplete_ref(text, silence_sec):
+    """True while the text ends in an unfinished reference and the speaker has paused only briefly, so the
+    endpointer waits for the number instead of cutting the reference in two."""
+    if not text or not _INCOMPLETE_REF_TAIL_RE.search(text):
+        return False
+    limit = _HOLD_AFTER_KEYWORD_SEC if re.search(r"(?:VERSES?|CHAPTERS?|VS)\s*[.,]?\s*$", text, re.IGNORECASE) else _HOLD_AFTER_CHAPTER_NUM_SEC
+    return silence_sec < limit
+
+
+def _cap_extension_frames(text):
+    """Extra 200 ms frames allowed past the utterance cap while the text ends in an unfinished reference, so the
+    5 s cap does not cut between "verse" and its number either."""
+    return 15 if text and _INCOMPLETE_REF_TAIL_RE.search(text) else 0
+
 
 def _has_complete_ref_hint(text):
-    return bool(text and _COMPLETE_REF_HINT_RE.search(text))
+    return bool(text and (_COMPLETE_REF_HINT_RE.search(text) or has_complete_ref_hint_ml(text)))
 
 
 def _split_at_lowest_energy(utt_frames, tail_window=5):
@@ -800,6 +848,8 @@ def run_wav_concurrent_replay(
     affinity_cores=None,
     affinity_cpu_ids=None,
     priority_schedule=True,
+    max_utt_sec=None,
+    adaptive_ep=True,
 ):
     """
     Replay a WAV file through the EXACT same concurrent two-thread architecture as live mic:
@@ -991,6 +1041,8 @@ def run_wav_concurrent_replay(
             stable_frames = 0
             if text:
                 last_text_change_t = t_audio
+        if is_ep and _hold_for_incomplete_ref(text, stable_frames * 0.2):
+            is_ep = False
 
         if text and not in_speech:
             in_speech = True
@@ -1004,13 +1056,14 @@ def run_wav_concurrent_replay(
         # parses AND the current frame is actually quiet (prevents slicing mid-number on noisy PA audio)
         ep_reason = "normal" if is_ep else None
         p2_rms = float(np.sqrt(np.mean(p2_samples * p2_samples))) if len(p2_samples) > 0 else 0.0
-        if not is_ep and text and stable_frames >= 2 and p2_rms < 0.03 and _has_complete_ref_hint(text):
+        if adaptive_ep and not is_ep and text and stable_frames >= 2 and p2_rms < 0.03 and _has_complete_ref_hint(text):
             is_ep = True
             ep_reason = "adaptive_0.4s"
 
-        # Cap utterance length at MAX_UTT_FRAMES (8.0s), splitting at lowest-energy frame in last 1s
+        # Cap utterance length at max_frames (default MAX_UTT_FRAMES = 8.0s), splitting at lowest-energy frame in last 1s
         forced_split_tail = []
-        if not is_ep and in_speech and len(utt_frames) >= MAX_UTT_FRAMES:
+        en_max_frames = max(10, round(float(max_utt_sec) / 0.2)) if max_utt_sec is not None else MAX_UTT_FRAMES
+        if not is_ep and in_speech and len(utt_frames) >= en_max_frames:
             utt_frames, forced_split_tail = _split_at_lowest_energy(utt_frames, tail_window=5)
             is_ep = True
             ep_reason = "cap_8s_split"
@@ -1032,26 +1085,30 @@ def run_wav_concurrent_replay(
                     })
                     t_enq = time.perf_counter()
                     is_prio = _is_priority_utterance(text)
-                    try:
-                        refine_q.put_nowait((audio_np, text, t_audio, t_sp_end, ep_reason, is_prio, t_enq))
-                    except queue.Full:
-                        overflows += 1
+                    item = (audio_np, text, t_audio, t_sp_end, ep_reason, is_prio, t_enq)
+                    if not realtime:
+                        refine_q.put(item)
+                    else:
                         try:
-                            _old_audio, old_text, old_t, old_sp_end, old_ep_r, _old_prio, _old_enq = refine_q.get_nowait()
-                            emit({
-                                "type": "final",
-                                "text": old_text,
-                                "rawText": old_text,
-                                "tAudio": round(old_t, 3),
-                                "tSpeechEnd": round(old_sp_end, 3),
-                                "epReason": old_ep_r,
-                                "tWallElapsed": round(time.perf_counter() - t_run_start, 4),
-                                "tWall": 0.0,
-                                "overflow": True,
-                            })
-                            refine_q.put_nowait((audio_np, text, t_audio, t_sp_end, ep_reason, is_prio, t_enq))
-                        except queue.Empty:
-                            pass
+                            refine_q.put_nowait(item)
+                        except queue.Full:
+                            overflows += 1
+                            try:
+                                _old_audio, old_text, old_t, old_sp_end, old_ep_r, _old_prio, _old_enq = refine_q.get_nowait()
+                                emit({
+                                    "type": "final",
+                                    "text": old_text,
+                                    "rawText": old_text,
+                                    "tAudio": round(old_t, 3),
+                                    "tSpeechEnd": round(old_sp_end, 3),
+                                    "epReason": old_ep_r,
+                                    "tWallElapsed": round(time.perf_counter() - t_run_start, 4),
+                                    "tWall": 0.0,
+                                    "overflow": True,
+                                })
+                                refine_q.put_nowait(item)
+                            except queue.Empty:
+                                pass
                 else:
                     emit({
                         "type": "final",
@@ -1527,6 +1584,8 @@ def run_standby_daemon(recognizer, refiner_loader, deadline_sec=1.5, priority_sc
                     stable_frames += 1
                 else:
                     stable_frames = 0
+                if is_ep and _hold_for_incomplete_ref(text, stable_frames * 0.2):
+                    is_ep = False
 
                 if text and not in_speech:
                     in_speech = True
@@ -1621,6 +1680,997 @@ def run_standby_daemon(recognizer, refiner_loader, deadline_sec=1.5, priority_sc
             pass
 
 
+def _run_ml_wav_concurrent_replay(
+    ml_recognizer,
+    wav_path,
+    realtime=True,
+    max_sec=None,
+    threads=3,
+    affinity_cpu_ids=None,
+    max_utt_sec=5.0,
+    power_optout=True,
+):
+    """Real-time concurrent replay for Experimental Malayalam mode (IndicConformer-ml int8).
+    Non-blocking final-first worker: partials decode at most every 2.0s over the last ~3.6s,
+    are skipped whenever the worker is busy, and finals always run ahead of partials.
+    """
+    if power_optout:
+        _set_power_throttling_optout(True)
+    source = WavFileSource(wav_path, realtime=realtime, max_sec=max_sec)
+    power_start = _get_power_status()
+    emit({
+        "type": "ready",
+        "protocolVersion": PROTOCOL_VERSION,
+        "device": os.path.basename(wav_path),
+        "sourceType": "wav",
+        "sourceLabel": f"File: {os.path.basename(wav_path)}",
+        "model": ML_MODEL_LABEL,
+        "power": power_start,
+    })
+
+    gain = HeadroomGain()
+    max_frames = max(10, round(float(max_utt_sec) / 0.2))
+    ml_ep = RmsEndpointer(max_utterance_sec=float(max_utt_sec))
+    utt_frames = []
+    partial_every_frames = 10  # at most every 2.0 s (10 x 200 ms)
+    partial_win_frames = 18    # last ~3.6 s max
+    since_partial = 0
+    partials_attempted = 0
+    partials_skipped = 0
+    last_partial_text = ""
+    prev_partial_text = ""
+
+    # Priority queue: (prio, seq, kind, payload) — prio 0 = final, prio 1 = partial, prio 2 = stop
+    work_q = queue.PriorityQueue()
+    seq_counter = 0
+    worker_busy = threading.Event()
+    p1_ms_list = []
+    t_wall0 = time.perf_counter()
+
+    last_final_text = ""
+
+    def _ml_worker():
+        nonlocal last_partial_text, prev_partial_text, last_final_text
+        while True:
+            prio, _seq, kind, payload = work_q.get()
+            if kind == "stop":
+                work_q.task_done()
+                break
+            worker_busy.set()
+            try:
+                if kind == "partial":
+                    # Drop stale partial if a final is already waiting in the queue
+                    if not work_q.empty():
+                        continue
+                    audio_np, t_aud = payload
+                    text, dt = decode_ml_utterance(ml_recognizer, audio_np)
+                    if text and text != last_partial_text:
+                        stable = bool(text) and text == prev_partial_text
+                        prev_partial_text = last_partial_text
+                        last_partial_text = text
+                        emit({
+                            "type": "partial",
+                            "text": text,
+                            "tAudio": round(t_aud, 3),
+                            "tWall": round(dt, 4),
+                            "stable": stable,
+                        })
+                elif kind == "final":
+                    audio_np, raw_text, t_aud, t_sp_end, ep_reason, t_enq, health_snap, had_overlap = payload
+                    q_wait = max(0.0, time.perf_counter() - t_enq)
+                    ep_wait = max(0.0, t_aud - t_sp_end)
+                    text, decode_sec = decode_ml_utterance(ml_recognizer, audio_np)
+                    if had_overlap and last_final_text and text:
+                        text = dedupe_ml_overlap_words(last_final_text, text)
+                    if text:
+                        last_final_text = text
+                    audio_dur = (len(audio_np) / float(SAMPLE_RATE)) if audio_np is not None else 0.0
+                    if text:
+                        emit({
+                            "type": "final",
+                            "text": text,
+                            "rawText": raw_text or None,
+                            "tAudio": round(t_aud, 3),
+                            "tWall": round(decode_sec, 4),
+                            "tSpeechEnd": round(t_sp_end, 3),
+                            "tWallElapsed": round(time.perf_counter() - t_wall0, 3),
+                            "epReason": ep_reason,
+                            "epWaitSec": round(ep_wait, 4),
+                            "queueWaitSec": round(q_wait, 4),
+                            "decodeSec": round(decode_sec, 4),
+                            "audioDurSec": round(audio_dur, 3),
+                            "totalSec": round(ep_wait + q_wait + decode_sec, 4),
+                            "rtf": round(decode_sec / audio_dur, 4) if audio_dur > 0 else 0.0,
+                            "rssMb": _get_process_rss_mb(),
+                            "audioHealth": health_snap,
+                        })
+            finally:
+                worker_busy.clear()
+                work_q.task_done()
+
+    worker = threading.Thread(target=_ml_worker, daemon=True)
+    worker.start()
+
+    t_audio = 0.0
+    t_speech_end = 0.0
+    next_has_overlap = False
+    source.open()
+    try:
+        while True:
+            frame = source.read_frame(timeout=0.5)
+            if frame is None:
+                break
+            chunk = frame[1] if isinstance(frame, tuple) else frame
+            t_audio += len(chunk) / float(SAMPLE_RATE)
+            p1_chunk = gain.process(chunk)
+            rms = float(np.sqrt(np.mean(p1_chunk * p1_chunk))) if len(p1_chunk) else 0.0
+            f0 = time.perf_counter()
+            state = ml_ep.update(rms, last_partial_text)
+            if state == "speech":
+                t_speech_end = t_audio
+                utt_frames.append(p1_chunk)
+                if len(utt_frames) > max_frames:
+                    utt_frames = utt_frames[-max_frames:]
+                since_partial += 1
+                if since_partial >= partial_every_frames:
+                    since_partial = 0
+                    partials_attempted += 1
+                    if worker_busy.is_set() or not work_q.empty():
+                        partials_skipped += 1
+                    else:
+                        seq_counter += 1
+                        win = np.concatenate(utt_frames[-partial_win_frames:])
+                        work_q.put((1, seq_counter, "partial", (win, t_audio)))
+            elif state == "endpoint":
+                ep_reason = ml_ep.ep_reason or "normal"
+                carry = []
+                had_overlap = next_has_overlap
+                next_has_overlap = False
+                if ep_reason == "cap_8s_split" and len(utt_frames) > 7:
+                    head, carry = _split_at_lowest_energy(utt_frames, tail_window=5)
+                    audio_np = np.concatenate(head) if head else None
+                    # Retain 0.4 s (2 x 200 ms frames) overlap across the forced split so cut words are heard whole
+                    overlap = head[-2:] if len(head) >= 2 else list(head)
+                    carry = list(overlap) + list(carry)
+                    next_has_overlap = bool(overlap)
+                else:
+                    audio_np = np.concatenate(utt_frames) if utt_frames else None
+                if audio_np is not None and len(audio_np) >= SAMPLE_RATE // 4:
+                    seq_counter += 1
+                    work_q.put((0, seq_counter, "final", (
+                        audio_np, last_partial_text, t_audio, t_speech_end,
+                        ep_reason, time.perf_counter(), gain.health(t_audio), had_overlap
+                    )))
+                utt_frames = list(carry)
+                since_partial = 0
+                last_partial_text = ""
+                prev_partial_text = ""
+            p1_ms_list.append((time.perf_counter() - f0) * 1000.0)
+    finally:
+        source.close()
+
+    # Flush trailing speech
+    if utt_frames:
+        tail_audio = np.concatenate(utt_frames)
+        if len(tail_audio) >= SAMPLE_RATE // 4:
+            seq_counter += 1
+            work_q.put((0, seq_counter, "final", (
+                tail_audio, last_partial_text, t_audio, t_speech_end,
+                "eof", time.perf_counter(), gain.health(t_audio), next_has_overlap
+            )))
+
+    seq_counter += 1
+    work_q.put((2, seq_counter, "stop", None))
+    worker.join(timeout=30.0 if realtime else None)
+    if power_optout:
+        _set_power_throttling_optout(False)
+
+    p1_sorted = sorted(p1_ms_list) or [0.0]
+    p1_p95 = p1_sorted[min(len(p1_sorted) - 1, int(len(p1_sorted) * 0.95))]
+    emit({
+        "type": "summary",
+        "p1Frames": len(p1_ms_list),
+        "p1AvgMs": round(sum(p1_ms_list) / max(1, len(p1_ms_list)), 2),
+        "p1P95Ms": round(p1_p95, 2),
+        "p1MaxMs": round(max(p1_sorted), 2),
+        "p2Overflows": partials_skipped,
+        "wallTotalSec": round(time.perf_counter() - t_wall0, 3),
+        "rssEndMb": _get_process_rss_mb(),
+        "audioHealth": gain.health(t_audio),
+        "powerStart": power_start,
+        "powerEnd": _get_power_status(),
+    })
+
+
+def _run_ml_standby_daemon(ml_recognizer, max_utt_sec=5.0):
+    """Standby live daemon for Experimental Malayalam mode (IndicConformer-ml int8)."""
+    _set_power_throttling_optout(False)
+    emit({
+        "type": "warm",
+        "protocolVersion": PROTOCOL_VERSION,
+        "model": ML_MODEL_LABEL,
+        "power": _get_power_status(),
+    })
+
+    stop_evt = threading.Event()
+    worker_thread = None
+
+    def _open_source_main_thread(device, source_type):
+        # The microphone stream cannot be started from a worker thread on Windows (PortAudio error -9999)
+        try:
+            s = create_audio_source(source_type or "mic", device or "default")
+            s.open()
+            return s
+        except Exception as exc:
+            emit({"type": "error", "error": str(exc)})
+            emit({"type": "stopped"})
+            return None
+
+    def _listen_loop(src, device, source_type):
+        _set_power_throttling_optout(True)
+        gain = HeadroomGain()
+        max_frames = max(10, round(float(max_utt_sec) / 0.2))
+        ml_decoder = MalayalamPartialDecoder(ml_recognizer, decode_every_frames=10, max_frames=max_frames, partial_window_frames=18)
+        ml_ep = RmsEndpointer(max_utterance_sec=float(max_utt_sec))
+        t_audio = 0.0
+        t_speech_end = 0.0
+        last_final_text = ""
+        next_has_overlap = False
+        try:
+            emit({
+                "type": "ready",
+                "protocolVersion": PROTOCOL_VERSION,
+                "device": str(device or "default"),
+                "sourceType": src.source_type,
+                "sourceLabel": src.label(),
+                "model": ML_MODEL_LABEL,
+                "power": _get_power_status(),
+            })
+            while not stop_evt.is_set():
+                frame = src.read_frame(timeout=0.25)
+                if frame is None:
+                    continue
+                chunk = frame[1] if isinstance(frame, tuple) else frame
+                t_audio += len(chunk) / float(SAMPLE_RATE)
+                p1_chunk = gain.process(chunk)
+                rms = float(np.sqrt(np.mean(p1_chunk * p1_chunk))) if len(p1_chunk) else 0.0
+                emit({"type": "level", "rms": round(rms, 4), "audioHealth": gain.health(t_audio)})
+                state = ml_ep.update(rms, ml_decoder.last_text)
+                if state == "speech":
+                    t_speech_end = t_audio
+                    text, changed, stable, dt = ml_decoder.accept_frame(p1_chunk)
+                    if changed and text:
+                        emit({
+                            "type": "partial",
+                            "text": text,
+                            "tAudio": round(t_audio, 3),
+                            "tWall": round(dt, 4),
+                            "stable": bool(stable),
+                        })
+                elif state == "endpoint":
+                    raw_text = ml_decoder.last_text
+                    ep_reason = ml_ep.ep_reason or "normal"
+                    ep_wait = max(0.0, t_audio - t_speech_end)
+                    had_overlap = next_has_overlap
+                    next_has_overlap = False
+                    carry_frames = []
+                    if ep_reason == "cap_8s_split" and len(ml_decoder.frames) > 7:
+                        head, carry = _split_at_lowest_energy(ml_decoder.frames, tail_window=5)
+                        audio_np = np.concatenate(head) if head else None
+                        overlap = head[-2:] if len(head) >= 2 else list(head)
+                        carry_frames = list(overlap) + list(carry)
+                        next_has_overlap = bool(overlap)
+                    else:
+                        audio_np = ml_decoder.buffer_audio()
+                    text, decode_sec = decode_ml_utterance(ml_recognizer, audio_np)
+                    if had_overlap and last_final_text and text:
+                        text = dedupe_ml_overlap_words(last_final_text, text)
+                    if text:
+                        last_final_text = text
+                    audio_dur = (len(audio_np) / float(SAMPLE_RATE)) if audio_np is not None else 0.0
+                    if text:
+                        emit({
+                            "type": "final",
+                            "text": text,
+                            "rawText": raw_text or None,
+                            "tAudio": round(t_audio, 3),
+                            "tWall": round(decode_sec, 4),
+                            "tSpeechEnd": round(t_speech_end, 3),
+                            "epReason": ep_reason,
+                            "epWaitSec": round(ep_wait, 4),
+                            "decodeSec": round(decode_sec, 4),
+                            "audioDurSec": round(audio_dur, 3),
+                            "totalSec": round(ep_wait + decode_sec, 4),
+                            "rtf": round(decode_sec / audio_dur, 4) if audio_dur > 0 else 0.0,
+                            "rssMb": _get_process_rss_mb(),
+                            "audioHealth": gain.health(t_audio),
+                        })
+                    ml_decoder.reset()
+                    if carry_frames:
+                        ml_decoder.frames = list(carry_frames)
+        except Exception as exc:
+            emit({"type": "error", "error": str(exc)})
+        finally:
+            if src is not None:
+                try:
+                    src.close()
+                except Exception:
+                    pass
+            _set_power_throttling_optout(False)
+            emit({"type": "stopped"})
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            cmd = json.loads(line)
+        except Exception:
+            continue
+        action = cmd.get("cmd")
+        if action == "start":
+            if worker_thread and worker_thread.is_alive():
+                stop_evt.set()
+                worker_thread.join(timeout=3.0)
+            stop_evt.clear()
+            _dev, _stype = cmd.get("device", "default"), cmd.get("sourceType", "mic")
+            _src = _open_source_main_thread(_dev, _stype)
+            if _src is None:
+                continue
+            worker_thread = threading.Thread(
+                target=_listen_loop,
+                args=(_src, _dev, _stype),
+                daemon=True,
+            )
+            worker_thread.start()
+        elif action == "stop":
+            stop_evt.set()
+            if worker_thread and worker_thread.is_alive():
+                worker_thread.join(timeout=3.0)
+        elif action == "quit":
+            stop_evt.set()
+            if worker_thread and worker_thread.is_alive():
+                worker_thread.join(timeout=3.0)
+            break
+
+
+def _get_process_cpu_sec():
+    """Return total user+kernel CPU seconds consumed by this process (Windows/POSIX)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            ft_c = wintypes.FILETIME()
+            ft_e = wintypes.FILETIME()
+            ft_k = wintypes.FILETIME()
+            ft_u = wintypes.FILETIME()
+            if k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(ft_c), ctypes.byref(ft_e), ctypes.byref(ft_k), ctypes.byref(ft_u)):
+                k = (ft_k.dwHighDateTime << 32) | ft_k.dwLowDateTime
+                u = (ft_u.dwHighDateTime << 32) | ft_u.dwLowDateTime
+                return (k + u) * 1e-7
+    except Exception:
+        pass
+    return time.process_time()
+
+
+def ml_service_decode_utterance(
+    audio_np, p1_text, decode_en, decode_ml, pool, ep_wait, q_wait, audio_dur,
+    realtime, deadline_sec, had_overlap, last_ml_final, decode_sv=None, last_sv_final="",
+):
+    """Decode one ml-service utterance. Parakeet always runs; IndicConformer-ml runs unless the
+    utterance is clearly English or the deadline is tight. A failure in either engine is contained
+    (logged and counted) so it can never drop the other engine's result or stop the worker.
+    decode_en(audio, p1_text) -> (text, sec); decode_ml(audio) -> (text, sec); pool=None means sequential.
+    decode_sv (optional) is a second Malayalam engine (SraVaani) that runs whenever decode_ml runs;
+    its text is returned as alt_text2 and a failure only drops that second transcript.
+    """
+    r = {
+        "text": "", "alt_text": None, "alt_lang": None, "route": "en", "skip_reason": None,
+        "decode_sec": 0.0, "decode_en_sec": 0.0, "decode_ml_sec": 0.0, "ml_skipped": False, "en_errors": 0, "ml_errors": 0, "last_ml_final": last_ml_final,
+        "alt_text2": None, "alt_lang2": None, "decode_sv_sec": 0.0, "sv_errors": 0, "last_sv_final": last_sv_final,
+    }
+
+    def _take_ml(ml_t):
+        if had_overlap and r["last_ml_final"] and ml_t:
+            ml_t = dedupe_ml_overlap_words(r["last_ml_final"], ml_t)
+        if ml_t:
+            r["last_ml_final"] = ml_t
+            r["alt_text"], r["alt_lang"] = ml_t, "ml"
+
+    def _take_sv(sv_t, d_sv):
+        r["decode_sv_sec"] = float(d_sv or 0.0)
+        if had_overlap and r["last_sv_final"] and sv_t:
+            sv_t = dedupe_ml_overlap_words(r["last_sv_final"], sv_t)
+        if sv_t:
+            r["last_sv_final"] = sv_t
+            r["alt_text2"], r["alt_lang2"] = sv_t, "ml"
+
+    def _safe(fn, *args):
+        try:
+            return fn(*args), False
+        except Exception as exc:
+            sys.stderr.write(f"[ml-service] decode error ({getattr(fn, '__name__', 'engine')}): {exc}\n")
+            return ("", 0.0), True
+
+    if pool is not None:
+        # Parallel: Pass-1 text decides whether to run ML, since Parakeet's text is not known yet.
+        est_ml = max(0.25, audio_dur * 0.24)
+        t0 = time.perf_counter()
+        fut_en = pool.submit(decode_en, audio_np, p1_text)
+        want_ml = not is_clearly_english(p1_text)
+        # In parallel mode ML runs concurrently with Parakeet and finishes faster than Parakeet,
+        # so sunk ep_wait must not skip ML; only skip ML if the worker queue is backing up.
+        run_ml = want_ml and ((not realtime) or (q_wait + est_ml <= float(deadline_sec)))
+        fut_ml = pool.submit(decode_ml, audio_np) if run_ml else None
+        fut_sv = pool.submit(decode_sv, audio_np) if (run_ml and decode_sv is not None) else None
+        try:
+            r["text"] = (fut_en.result()[0] or "").strip()
+        except Exception as exc:
+            sys.stderr.write(f"[ml-service] English decode error: {exc}\n")
+            r["en_errors"] += 1
+        r["decode_en_sec"] = time.perf_counter() - t0
+        if fut_ml is not None:
+            try:
+                ml_t, d_ml = fut_ml.result()
+                r["decode_ml_sec"] = float(d_ml or 0.0)
+                _take_ml(ml_t)
+                r["route"] = "both"
+            except Exception as exc:
+                sys.stderr.write(f"[ml-service] Malayalam decode error: {exc}\n")
+                r["ml_errors"] += 1
+        elif want_ml:
+            r["ml_skipped"], r["skip_reason"] = True, "deadline_ml_skipped"
+        if fut_sv is not None:
+            try:
+                sv_t, d_sv = fut_sv.result()
+                _take_sv(sv_t, d_sv)
+            except Exception as exc:
+                sys.stderr.write(f"[ml-service] SraVaani decode error: {exc}\n")
+                r["sv_errors"] += 1
+        r["decode_sec"] = time.perf_counter() - t0
+        return r
+
+    # Sequential: Parakeet first, then ML only if its text is not clearly English and the deadline allows.
+    (r["text"], d_en), failed = _safe(decode_en, audio_np, p1_text)
+    r["en_errors"] += int(failed)
+    r["decode_sec"] = d_en
+    r["decode_en_sec"] = d_en
+    if is_clearly_english(r["text"]):
+        return r
+    est_ml = max(0.25, audio_dur * 0.20)
+    if realtime and ep_wait + q_wait + r["decode_sec"] + est_ml > float(deadline_sec):
+        r["ml_skipped"], r["skip_reason"] = True, "deadline_ml_skipped"
+        return r
+    (ml_t, d_ml), failed = _safe(decode_ml, audio_np)
+    r["ml_errors"] += int(failed)
+    r["decode_ml_sec"] = float(d_ml or 0.0)
+    r["decode_sec"] += d_ml
+    if not failed:
+        _take_ml(ml_t)
+        r["route"] = "both"
+    if decode_sv is not None:
+        (sv_t, d_sv), sv_failed = _safe(decode_sv, audio_np)
+        r["sv_errors"] += int(sv_failed)
+        r["decode_sec"] += float(d_sv or 0.0)
+        if not sv_failed:
+            _take_sv(sv_t, d_sv)
+    return r
+
+
+def _run_ml_service_wav_concurrent_replay(
+    p1_recognizer,
+    en_refiner,
+    ml_recognizer,
+    wav_path,
+    realtime=False,
+    max_sec=None,
+    p1_threads=1,
+    p2_threads=3,
+    affinity_cpu_ids=None,
+    max_utt_sec=5.0,
+    deadline_sec=1.5,
+    exec_mode="sequential",
+    power_optout=True,
+    adaptive_ep=True,
+    sv_recognizer=None,
+):
+    """Priority-1-first bilingual replay ('ml-service'):
+    - English Pass-1 Zipformer runs continuously for endpointing/partials
+    - Parakeet ALWAYS runs on every utterance (English never depends on Pass-1; never skipped for deadline)
+    - IndicConformer-ml runs on every utterance that isn't clearly English, skipped if deadline is tight
+    - Supports exec_mode='sequential' or exec_mode='parallel' (2+2 threads via ThreadPoolExecutor)
+    """
+    if power_optout:
+        _set_power_throttling_optout(True)
+    power_start = _get_power_status()
+    model_label = "Malayalam Service (Zipformer + Parakeet + IndicConformer-ml)"
+    emit({
+        "type": "ready",
+        "protocolVersion": PROTOCOL_VERSION,
+        "device": "wav:" + os.path.basename(wav_path),
+        "sourceType": "wav",
+        "sourceLabel": "WAV Replay (" + os.path.basename(wav_path) + ")",
+        "model": model_label,
+        "power": power_start,
+    })
+
+    source = WavFileSource(wav_path, realtime=realtime, max_sec=max_sec)
+    gain = HeadroomGain()
+    max_frames = max(10, round(float(max_utt_sec) / 0.2))
+    t_wall0 = time.perf_counter()
+    cpu0 = _get_process_cpu_sec()
+    eff_cores = len(affinity_cpu_ids) if affinity_cpu_ids else max(1, _get_physical_cores())
+
+    work_q = queue.PriorityQueue()
+    seq_counter = 0
+    deadline_skips_en = 0  # Parakeet is never skipped; kept in the summary as proof
+    deadline_skips_ml = 0
+    decode_errors_en = 0
+    decode_errors_ml = 0
+    dropped_empty_finals = 0
+    last_ml_final = ""
+    last_sv_final = ""
+    p1_ms_list = []
+
+    import concurrent.futures
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=3 if sv_recognizer is not None else 2) if exec_mode == "parallel" else None
+
+    def _decode_en(audio_np, raw_text=""):
+        if en_refiner is None:
+            return raw_text, 0.0
+        txt, dt = refine_utterance(en_refiner, audio_np, raw_text)
+        return (txt or "").strip(), dt
+
+    def _ml_service_worker():
+        nonlocal deadline_skips_ml, last_ml_final, last_sv_final, decode_errors_en, decode_errors_ml, dropped_empty_finals
+        while True:
+            prio, seq, kind, payload = work_q.get()
+            if kind == "stop":
+                work_q.task_done()
+                break
+            try:
+                audio_np, p1_text, t_aud, t_sp_end, ep_reason, t_enq, health_snap, had_overlap = payload
+                q_wait = max(0.0, time.perf_counter() - t_enq)
+                ep_wait = max(0.0, t_aud - t_sp_end)
+                audio_dur = (len(audio_np) / float(SAMPLE_RATE)) if audio_np is not None else 0.0
+
+                res = ml_service_decode_utterance(
+                    audio_np, p1_text, _decode_en,
+                    lambda a: decode_ml_utterance(ml_recognizer, a),
+                    pool if exec_mode == "parallel" else None,
+                    ep_wait, q_wait, audio_dur, realtime, deadline_sec, had_overlap, last_ml_final,
+                    (lambda a: decode_sravaani_utterance(sv_recognizer, a)) if sv_recognizer is not None else None,
+                    last_sv_final,
+                )
+                text, alt_text, alt_lang = res["text"], res["alt_text"], res["alt_lang"]
+                route, skip_reason, decode_sec = res["route"], res["skip_reason"], res["decode_sec"]
+                last_ml_final = res["last_ml_final"]
+                last_sv_final = res["last_sv_final"]
+                lang = "en"
+                deadline_skips_ml += int(res["ml_skipped"])
+                decode_errors_en += res["en_errors"]
+                decode_errors_ml += res["ml_errors"]
+
+                out_text = text or p1_text or ""
+                if out_text or alt_text:
+                    ev_obj = {
+                        "type": "final",
+                        "text": out_text or alt_text,
+                        "rawText": p1_text or None,
+                        "lang": lang if out_text else "ml",
+                        "route": route,
+                        "tAudio": round(t_aud, 3),
+                        "tWall": round(decode_sec, 4),
+                        "tSpeechEnd": round(t_sp_end, 3),
+                        "tWallElapsed": round(time.perf_counter() - t_wall0, 3),
+                        "epReason": ep_reason,
+                        "epWaitSec": round(ep_wait, 4),
+                        "queueWaitSec": round(q_wait, 4),
+                        "decodeSec": round(decode_sec, 4),
+                        "decodeEnSec": round(res["decode_en_sec"], 4),
+                        "decodeMlSec": round(res["decode_ml_sec"], 4),
+                        "audioDurSec": round(audio_dur, 3),
+                        "totalSec": round(ep_wait + q_wait + decode_sec, 4),
+                        "totalEnSec": round(ep_wait + q_wait + res["decode_en_sec"], 4),
+                        "rtf": round(decode_sec / audio_dur, 4) if audio_dur > 0 else 0.0,
+                        "rssMb": _get_process_rss_mb(),
+                        "audioHealth": health_snap,
+                    }
+                    if out_text and alt_text:
+                        ev_obj["altText"] = alt_text
+                        ev_obj["altLang"] = alt_lang
+                    if out_text and res["alt_text2"]:
+                        ev_obj["altText2"] = res["alt_text2"]
+                        ev_obj["altLang2"] = res["alt_lang2"]
+                        ev_obj["decodeSvSec"] = round(res["decode_sv_sec"], 4)
+                    if skip_reason:
+                        ev_obj["skipReason"] = skip_reason
+                    emit(ev_obj)
+                else:
+                    dropped_empty_finals += 1
+            except Exception as exc:
+                # An unexpected failure on one utterance must never stop the worker (that would silently end all finals)
+                decode_errors_en += 1
+                sys.stderr.write(f"[ml-service] utterance failed: {exc}\n")
+            finally:
+                work_q.task_done()
+
+    worker = threading.Thread(target=_ml_service_worker, daemon=True)
+    worker.start()
+
+    stream = p1_recognizer.create_stream()
+    utt_frames = []
+    last_text = ""
+    last_text_change_t = 0.0
+    t_speech_end = 0.0
+    rms_hist = deque(maxlen=25)
+    in_speech = False
+    t_audio = 0.0
+    next_has_overlap = False
+
+    source.open()
+    try:
+        while True:
+            frame = source.read_frame(timeout=0.5)
+            if frame is None:
+                break
+            chunk = frame[1] if isinstance(frame, tuple) else frame
+            t_audio += len(chunk) / float(SAMPLE_RATE)
+            p1_chunk = gain.process(chunk)
+            f0 = time.perf_counter()
+
+            stream.accept_waveform(SAMPLE_RATE, p1_chunk)
+            while p1_recognizer.is_ready(stream):
+                p1_recognizer.decode_stream(stream)
+            text = (p1_recognizer.get_result(stream) or "").strip()
+            if text != last_text:
+                last_text = text
+                last_text_change_t = t_audio
+                if text:
+                    in_speech = True
+                    emit({"type": "partial", "text": text, "tAudio": round(t_audio, 3)})
+
+            rms = float(np.sqrt(np.mean(p1_chunk * p1_chunk))) if len(p1_chunk) else 0.0
+            # Keep in_speech audio gating at original 0.003 floor (do not clip quiet speakers)
+            if rms >= 0.003 or text:
+                in_speech = True
+            # Stamp t_speech_end from acoustic energy only (never from lagging partial text changes)
+            rms_hist.append(rms)
+            if len(rms_hist) >= 5:
+                s_rms = sorted(rms_hist)
+                noise_floor = s_rms[len(s_rms) // 5]
+            else:
+                noise_floor = min(rms_hist)
+            speech_thresh = max(0.005, noise_floor * 1.8)
+            if rms >= speech_thresh:
+                t_speech_end = t_audio
+            if in_speech:
+                utt_frames.append(p1_chunk)
+
+            is_ep = p1_recognizer.is_endpoint(stream)
+            if is_ep and _hold_for_incomplete_ref(text, t_audio - last_text_change_t):
+                is_ep = False
+            ep_reason = "normal" if is_ep else None
+            if adaptive_ep and not is_ep and in_speech and text and (t_audio - last_text_change_t) >= 0.4 and _has_complete_ref_hint(text):
+                is_ep = True
+                ep_reason = "adaptive_0.4s"
+            if not is_ep and in_speech and len(utt_frames) >= max_frames + _cap_extension_frames(text):
+                is_ep = True
+                ep_reason = "cap_8s_split"
+
+            if is_ep:
+                had_overlap = next_has_overlap
+                next_has_overlap = False
+                carry = []
+                if ep_reason == "cap_8s_split" and len(utt_frames) > 7:
+                    head, carry = _split_at_lowest_energy(utt_frames, tail_window=5)
+                    audio_np = np.concatenate(head) if head else None
+                    overlap = head[-2:] if len(head) >= 2 else list(head)
+                    carry = list(overlap) + list(carry)
+                    next_has_overlap = bool(overlap)
+                else:
+                    audio_np = np.concatenate(utt_frames) if utt_frames else None
+
+                if audio_np is not None and len(audio_np) >= SAMPLE_RATE // 4:
+                    t_sp_end = t_speech_end if t_speech_end > 0 else (last_text_change_t if last_text_change_t > 0 else t_audio)
+                    seq_counter += 1
+                    work_q.put((0, seq_counter, "final", (
+                        audio_np, text, t_audio, t_sp_end, ep_reason,
+                        time.perf_counter(), gain.health(t_audio), had_overlap
+                    )))
+                p1_recognizer.reset(stream)
+                utt_frames = list(carry)
+                last_text = ""
+                last_text_change_t = t_audio
+                t_speech_end = 0.0
+                in_speech = bool(carry)
+            p1_ms_list.append((time.perf_counter() - f0) * 1000.0)
+    finally:
+        source.close()
+
+    if utt_frames:
+        tail_audio = np.concatenate(utt_frames)
+        if len(tail_audio) >= SAMPLE_RATE // 4:
+            seq_counter += 1
+            work_q.put((0, seq_counter, "final", (
+                tail_audio, last_text, t_audio, last_text_change_t or t_audio,
+                "eof", time.perf_counter(), gain.health(t_audio), next_has_overlap
+            )))
+
+    seq_counter += 1
+    work_q.put((2, seq_counter, "stop", None))
+    worker.join(timeout=30.0 if realtime else None)
+    if pool is not None:
+        pool.shutdown(wait=False)
+    if power_optout:
+        _set_power_throttling_optout(False)
+
+    wall_total = max(0.001, time.perf_counter() - t_wall0)
+    cpu_delta = max(0.0, _get_process_cpu_sec() - cpu0)
+    cpu_avg_pct = round(100.0 * cpu_delta / (wall_total * float(eff_cores)), 1)
+
+    p1_sorted = sorted(p1_ms_list) or [0.0]
+    p1_p95 = p1_sorted[min(len(p1_sorted) - 1, int(len(p1_sorted) * 0.95))]
+    emit({
+        "type": "summary",
+        "p1Frames": len(p1_ms_list),
+        "p1AvgMs": round(sum(p1_ms_list) / max(1, len(p1_ms_list)), 2),
+        "p1P95Ms": round(p1_p95, 2),
+        "p1MaxMs": round(max(p1_sorted), 2),
+        "p2Overflows": deadline_skips_ml,
+        "deadlineSkips": deadline_skips_en + deadline_skips_ml,
+        "deadlineSkipsEn": deadline_skips_en,
+        "deadlineSkipsMl": deadline_skips_ml,
+        "decodeErrorsEn": decode_errors_en,
+        "decodeErrorsMl": decode_errors_ml,
+        "droppedEmptyFinals": dropped_empty_finals,
+        "cpuAvgPct": cpu_avg_pct,
+        "wallTotalSec": round(wall_total, 3),
+        "rssEndMb": _get_process_rss_mb(),
+        "audioHealth": gain.health(t_audio),
+        "powerStart": power_start,
+        "powerEnd": _get_power_status(),
+    })
+
+
+def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max_utt_sec=5.0, deadline_sec=1.5, sv_recognizer=None):
+    """Standby live daemon for Option A 'ml-service' mode (Zipformer + Parakeet + IndicConformer-ml, plus optional SraVaani)."""
+    _set_power_throttling_optout(False)
+    model_label = "Malayalam Service (Zipformer + Parakeet + IndicConformer-ml)"
+    emit({
+        "type": "warm",
+        "protocolVersion": PROTOCOL_VERSION,
+        "model": model_label,
+        "power": _get_power_status(),
+    })
+
+    stop_evt = threading.Event()
+    worker_thread = None
+
+    def _open_source_main_thread(device, source_type):
+        """Open the capture device on the calling (main) thread: on Windows the microphone stream cannot be
+        started from a worker thread (PortAudio WDM-KS/WASAPI error -9999), while the worker can read it fine."""
+        try:
+            s = create_audio_source(source_type or "mic", device or "default")
+            s.open()
+            return s
+        except Exception as exc:
+            emit({"type": "error", "error": str(exc)})
+            emit({"type": "stopped"})
+            return None
+
+    def _listen_loop(src, device, source_type):
+        _set_power_throttling_optout(True)
+        gain = HeadroomGain()
+        max_frames = max(10, round(float(max_utt_sec) / 0.2))
+        stream = p1_recognizer.create_stream()
+
+        # Pass-2 decoding (Parakeet + IndicConformer in parallel) runs on its own thread, in order.
+        # Decoding inline would stop audio reading for 1-3 s per utterance and make the transcript lag further behind.
+        import concurrent.futures
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=3 if sv_recognizer is not None else 2)
+        work_q = queue.Queue()
+
+        def _decode_worker():
+            last_ml = ""
+            last_sv = ""
+            while True:
+                item = work_q.get()
+                if item is None:
+                    break
+                try:
+                    audio_np, p1_text, t_aud, t_sp_end, ep_reason, t_enq, health_snap, had_overlap = item
+                    q_wait = max(0.0, time.perf_counter() - t_enq)
+                    ep_wait = max(0.0, t_aud - t_sp_end)
+                    audio_dur = len(audio_np) / float(SAMPLE_RATE)
+                    res = ml_service_decode_utterance(
+                        audio_np, p1_text,
+                        lambda a, t: refine_utterance(en_refiner, a, t) if en_refiner else (t, 0.0),
+                        lambda a: decode_ml_utterance(ml_recognizer, a),
+                        pool, ep_wait, q_wait, audio_dur, True, deadline_sec, had_overlap, last_ml,
+                        (lambda a: decode_sravaani_utterance(sv_recognizer, a)) if sv_recognizer is not None else None,
+                        last_sv,
+                    )
+                    last_ml = res["last_ml_final"]
+                    last_sv = res["last_sv_final"]
+                    decode_sec = res["decode_sec"]
+                    final_txt = res["text"] or p1_text or res["alt_text"] or ""
+                    if not final_txt:
+                        continue
+                    ev_obj = {
+                        "type": "final",
+                        "text": final_txt,
+                        "rawText": p1_text or None,
+                        "lang": "en",
+                        "route": res["route"],
+                        "tAudio": round(t_aud, 3),
+                        "tWall": round(decode_sec, 4),
+                        "tSpeechEnd": round(t_sp_end, 3),
+                        "epReason": ep_reason,
+                        "epWaitSec": round(ep_wait, 4),
+                        "queueWaitSec": round(q_wait, 4),
+                        "decodeSec": round(decode_sec, 4),
+                        "decodeEnSec": round(res["decode_en_sec"], 4),
+                        "decodeMlSec": round(res["decode_ml_sec"], 4),
+                        "audioDurSec": round(audio_dur, 3),
+                        "totalSec": round(ep_wait + q_wait + decode_sec, 4),
+                        "rtf": round(decode_sec / audio_dur, 4) if audio_dur > 0 else 0.0,
+                        "rssMb": _get_process_rss_mb(),
+                        "audioHealth": health_snap,
+                    }
+                    if res["alt_text"]:
+                        ev_obj["altText"] = res["alt_text"]
+                        ev_obj["altLang"] = res["alt_lang"]
+                    if res["alt_text2"]:
+                        ev_obj["altText2"] = res["alt_text2"]
+                        ev_obj["altLang2"] = res["alt_lang2"]
+                        ev_obj["decodeSvSec"] = round(res["decode_sv_sec"], 4)
+                    if res["skip_reason"]:
+                        ev_obj["skipReason"] = res["skip_reason"]
+                    emit(ev_obj)
+                except Exception as exc:
+                    sys.stderr.write(f"[ml-service] utterance failed: {exc}\n")
+
+        decode_worker = threading.Thread(target=_decode_worker, daemon=True)
+        decode_worker.start()
+        utt_frames = []
+        last_text = ""
+        last_text_change_t = 0.0
+        t_speech_end = 0.0
+        rms_hist = deque(maxlen=25)
+        in_speech = False
+        t_audio = 0.0
+        next_has_overlap = False
+        try:
+            emit({
+                "type": "ready",
+                "protocolVersion": PROTOCOL_VERSION,
+                "device": str(device or "default"),
+                "sourceType": src.source_type,
+                "sourceLabel": src.label(),
+                "model": model_label,
+                "power": _get_power_status(),
+            })
+            while not stop_evt.is_set():
+                frame = src.read_frame(timeout=0.25)
+                if frame is None:
+                    continue
+                chunk = frame[1] if isinstance(frame, tuple) else frame
+                t_audio += len(chunk) / float(SAMPLE_RATE)
+                p1_chunk = gain.process(chunk)
+                rms = float(np.sqrt(np.mean(p1_chunk * p1_chunk))) if len(p1_chunk) else 0.0
+                emit({"type": "level", "rms": round(rms, 4), "audioHealth": gain.health(t_audio)})
+
+                stream.accept_waveform(SAMPLE_RATE, p1_chunk)
+                while p1_recognizer.is_ready(stream):
+                    p1_recognizer.decode_stream(stream)
+                text = (p1_recognizer.get_result(stream) or "").strip()
+                if text != last_text:
+                    last_text = text
+                    last_text_change_t = t_audio
+                    if text:
+                        in_speech = True
+                        emit({"type": "partial", "text": text, "tAudio": round(t_audio, 3)})
+
+                if rms >= 0.003 or text:
+                    in_speech = True
+                rms_hist.append(rms)
+                if len(rms_hist) >= 5:
+                    s_rms = sorted(rms_hist)
+                    noise_floor = s_rms[len(s_rms) // 5]
+                else:
+                    noise_floor = min(rms_hist)
+                speech_thresh = max(0.005, noise_floor * 1.8)
+                if rms >= speech_thresh:
+                    t_speech_end = t_audio
+                if in_speech:
+                    utt_frames.append(p1_chunk)
+
+                is_ep = p1_recognizer.is_endpoint(stream)
+                if is_ep and _hold_for_incomplete_ref(text, t_audio - last_text_change_t):
+                    is_ep = False
+                ep_reason = "normal" if is_ep else None
+                if not is_ep and in_speech and text and (t_audio - last_text_change_t) >= 0.4 and _has_complete_ref_hint(text):
+                    is_ep = True
+                    ep_reason = "adaptive_0.4s"
+                if not is_ep and in_speech and len(utt_frames) >= max_frames + _cap_extension_frames(text):
+                    is_ep = True
+                    ep_reason = "cap_8s_split"
+
+                if is_ep:
+                    had_overlap = next_has_overlap
+                    next_has_overlap = False
+                    carry = []
+                    if ep_reason == "cap_8s_split" and len(utt_frames) > 7:
+                        head, carry = _split_at_lowest_energy(utt_frames, tail_window=5)
+                        audio_np = np.concatenate(head) if head else None
+                        overlap = head[-2:] if len(head) >= 2 else list(head)
+                        carry = list(overlap) + list(carry)
+                        next_has_overlap = bool(overlap)
+                    else:
+                        audio_np = np.concatenate(utt_frames) if utt_frames else None
+
+                    if audio_np is not None and len(audio_np) >= SAMPLE_RATE // 4:
+                        t_sp_end = t_speech_end if t_speech_end > 0 else (last_text_change_t if last_text_change_t > 0 else t_audio)
+                        # Decoding runs on a worker thread so this loop keeps reading audio and updating partials
+                        work_q.put((audio_np, text, t_audio, t_sp_end, ep_reason, time.perf_counter(), gain.health(t_audio), had_overlap))
+
+                    p1_recognizer.reset(stream)
+                    utt_frames = list(carry)
+                    last_text = ""
+                    last_text_change_t = t_audio
+                    t_speech_end = 0.0
+                    in_speech = bool(carry)
+        except Exception as exc:
+            emit({"type": "error", "error": str(exc)})
+        finally:
+            work_q.put(None)
+            decode_worker.join(timeout=10.0)
+            pool.shutdown(wait=False)
+            if src is not None:
+                try:
+                    src.close()
+                except Exception:
+                    pass
+            _set_power_throttling_optout(False)
+            emit({"type": "stopped"})
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            cmd = json.loads(line)
+        except Exception:
+            continue
+        action = cmd.get("cmd")
+        if action == "start":
+            if worker_thread and worker_thread.is_alive():
+                stop_evt.set()
+                worker_thread.join(timeout=3.0)
+            stop_evt.clear()
+            _dev, _stype = cmd.get("device", "default"), cmd.get("sourceType", "mic")
+            _src = _open_source_main_thread(_dev, _stype)
+            if _src is None:
+                continue
+            worker_thread = threading.Thread(
+                target=_listen_loop,
+                args=(_src, _dev, _stype),
+                daemon=True,
+            )
+            worker_thread.start()
+        elif action == "stop":
+            stop_evt.set()
+            if worker_thread and worker_thread.is_alive():
+                worker_thread.join(timeout=3.0)
+        elif action == "quit":
+            stop_evt.set()
+            if worker_thread and worker_thread.is_alive():
+                worker_thread.join(timeout=3.0)
+            break
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--list-devices", action="store_true")
@@ -1676,6 +2726,14 @@ def main():
     parser.add_argument("--affinity-cpus", default=None, help="Comma-separated logical CPU IDs (e.g. 12,13,14,15)")
     parser.add_argument("--no-priority-schedule", action="store_true")
     parser.add_argument("--hotwords-score", type=float, default=1.5)
+    parser.add_argument("--language", choices=["en", "ml", "ml-service"], default="en")
+    parser.add_argument("--ml-model-dir", default=None, help="Folder with model.int8.onnx + tokens.txt (IndicConformer-ml)")
+    parser.add_argument("--ml-threads", type=int, default=None, help="Defaults to min(4, max(1, physical_cores - 1))")
+    parser.add_argument("--sv-model-dir", default=None, help="Optional SraVaani-1.0 int8 CTC folder (second Malayalam engine in ml-service mode)")
+    parser.add_argument("--ml-max-utt-sec", type=float, default=5.0, help="Max utterance cap in ml mode (default 5.0)")
+    parser.add_argument("--en-max-utt-sec", type=float, default=None, help="Override max utterance cap in en concurrent mode (default 8.0)")
+    parser.add_argument("--no-adaptive-ep", action="store_true", help="Disable 0.4s adaptive endpointing (for controlled ablation)")
+    parser.add_argument("--ml-service-exec", choices=["sequential", "parallel"], default="sequential", help="Execution mode for ml-service Pass-2 (sequential or parallel 2+2)")
     args = parser.parse_args()
 
     if args.list_devices:
@@ -1693,10 +2751,100 @@ def main():
     p1_threads = args.p1_threads if args.p1_threads is not None else 1
     p2_threads = args.p2_threads if args.p2_threads is not None else min(4, max(1, effective_cores - 1))
 
-    # Opt out of EcoQoS during initial model load so startup stays fast on battery;
-    # run_standby_daemon restores OS-managed defaults as soon as models finish loading.
     if args.standby or args.power_optout:
         _set_power_throttling_optout(True)
+
+    if args.language == "ml":
+        if not args.ml_model_dir:
+            emit({"type": "error", "error": "Malayalam model directory not provided (--ml-model-dir)."})
+            return
+        try:
+            default_ml_threads = min(4, max(1, effective_cores - 1))
+            ml_threads = args.ml_threads if args.ml_threads is not None else default_ml_threads
+            ml_threads = min(max(1, ml_threads), max(1, effective_cores))
+            ml_recognizer = build_malayalam_recognizer(args.ml_model_dir, threads=ml_threads)
+        except Exception as exc:
+            emit({"type": "error", "error": str(exc)})
+            return
+        if args.wav:
+            _run_ml_wav_concurrent_replay(
+                ml_recognizer,
+                args.wav,
+                realtime=args.realtime,
+                max_sec=args.max_sec,
+                threads=ml_threads,
+                affinity_cpu_ids=affinity_cpu_ids,
+                max_utt_sec=args.ml_max_utt_sec,
+                power_optout=True,
+            )
+        elif args.standby:
+            _run_ml_standby_daemon(ml_recognizer, max_utt_sec=args.ml_max_utt_sec)
+        else:
+            emit({"type": "error", "error": "Direct --language ml live mode requires --standby or --wav."})
+        return
+
+    if args.language == "ml-service":
+        if not args.ml_model_dir:
+            emit({"type": "error", "error": "Malayalam model directory not provided (--ml-model-dir)."})
+            return
+        recognizer, hw_path = build_recognizer(args.model_dir, p1_threads, args.hotwords_score)
+        try:
+            en_refiner, _ = build_refiner(
+                args.whisper_cache,
+                p2_threads,
+                cpu_only=args.cpu_only,
+                model_override=args.whisper_model,
+                refiner_mode="parakeet",
+                parakeet_dir=args.parakeet_dir,
+            )
+            default_ml_threads = min(4, max(1, effective_cores - 1))
+            ml_threads = args.ml_threads if args.ml_threads is not None else default_ml_threads
+            ml_threads = min(max(1, ml_threads), max(1, effective_cores))
+            ml_recognizer = build_malayalam_recognizer(args.ml_model_dir, threads=ml_threads)
+            sv_recognizer = None
+            if args.sv_model_dir:
+                # Optional extra engine: a load failure must never stop the app, only drop the extra transcript.
+                try:
+                    sv_recognizer = build_sravaani_recognizer(args.sv_model_dir, threads=min(2, ml_threads))
+                except Exception as exc:
+                    sys.stderr.write(f"[ml-service] SraVaani disabled: {exc}\n")
+            if args.wav:
+                _run_ml_service_wav_concurrent_replay(
+                    recognizer,
+                    en_refiner,
+                    ml_recognizer,
+                    args.wav,
+                    realtime=args.realtime,
+                    max_sec=args.max_sec,
+                    p1_threads=p1_threads,
+                    p2_threads=p2_threads,
+                    affinity_cpu_ids=affinity_cpu_ids,
+                    max_utt_sec=args.ml_max_utt_sec,
+                    deadline_sec=args.deadline_sec,
+                    exec_mode=args.ml_service_exec,
+                    power_optout=True,
+                    adaptive_ep=not args.no_adaptive_ep,
+                    sv_recognizer=sv_recognizer,
+                )
+            elif args.standby:
+                _run_ml_service_standby_daemon(
+                    recognizer,
+                    en_refiner,
+                    ml_recognizer,
+                    max_utt_sec=args.ml_max_utt_sec,
+                    deadline_sec=args.deadline_sec,
+                    sv_recognizer=sv_recognizer,
+                )
+            else:
+                emit({"type": "error", "error": "Direct --language ml-service live mode requires --standby or --wav."})
+        except Exception as exc:
+            emit({"type": "error", "error": str(exc)})
+        finally:
+            try:
+                os.remove(hw_path)
+            except OSError:
+                pass
+        return
 
     recognizer, hw_path = build_recognizer(args.model_dir, p1_threads, args.hotwords_score)
     effective_refiner = "none" if args.no_refine else args.refiner
@@ -1732,6 +2880,8 @@ def main():
                     affinity_cores=len(affinity_cpu_ids) if affinity_cpu_ids else args.affinity_cores,
                     affinity_cpu_ids=affinity_cpu_ids,
                     priority_schedule=not args.no_priority_schedule,
+                    max_utt_sec=args.en_max_utt_sec,
+                    adaptive_ep=not args.no_adaptive_ep,
                 )
             else:
                 run_wav_replay(recognizer, refiner, model_label, args.wav, realtime=args.realtime)

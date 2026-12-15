@@ -103,6 +103,9 @@ When a consecutive verse range is detected (e.g., **John 3:16–18**), the card 
 - When non-English / Malayalam speech is detected, the blue **`Malayalam / non-English speech — listening for English references`** badge appears and ambiguous guesses are suppressed (`0` false triggers/hr in our testing).
 - Cards still show **both** your Primary and Secondary Bible versions (for example, Malayalam BSI + English NIV) automatically from your local VerseVIEW installation.
 
+> [!NOTE]
+> **Draft — Experimental Malayalam Mode (v1.1, not yet enabled in the UI):** Spoken Malayalam recognition (`ml` mode) is **experimental** and requires an optional offline model download. Always keep the laptop plugged into **AC power** when using Malayalam mode; on battery power, the yellow battery badge is shown and verse cards may take up to about **2 seconds** after the speaker finishes.
+
 ---
 
 ## 8. Keyboard Shortcuts

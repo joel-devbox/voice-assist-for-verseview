@@ -94,10 +94,11 @@ node scripts\download-models.js --models-dir "E:\Models"
    - **Port:** Match VerseVIEW's Remote Control port (default `50010`).
    - **PIN:** Enter the PIN if configured in VerseVIEW.
    - Click **Test VerseVIEW** to confirm the green **Connected to VerseVIEW** badge.
-5. Pick your audio source from the dropdown (**Mic / Line-In** or **System Audio (WASAPI Loopback)**) and click **Start Listening**.
+5. Pick your audio source from the dropdown (**Mic / Line-In** or **System Audio (WASAPI Loopback)**), choose **English** or **Malayalam + English (Beta)** in the language selector, and click **Start Listening**.
    - **Outlined (provisional) cards** are preview-only and never auto-project.
    - **Confirmed cards** project with one click, `Ctrl+1/2/3`, or optional **Auto-Present**.
-   - Click **Export VTT** / **Export SRT** anytime to save transcripts to `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\exports\`.
+   - Use **Export** anytime to save `.vtt` / `.srt` subtitles or diagnostic `.zip` logs (zero audio) to `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\exports\`.
+   - **Experimental Worship mode (songs):** Off by default (`About` → **Enable experimental Worship mode**); follows scheduled VerseVIEW event songs and suggests (or optionally switches) the active slide. Uses zero CPU when off.
 
 ---
 
@@ -118,6 +119,7 @@ Voice Assist for VerseVIEW installs **no Windows services, no startup tasks, and
 - **Offline ASR Models (Downloaded & SHA-256 verified on setup into `%LOCALAPPDATA%\VoiceAssistForVerseVIEW\models\`):**
   - `sherpa-onnx` runtime & `sherpa-onnx-streaming-zipformer-en-2023-06-26` (Apache-2.0)
   - `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` (CC-BY-4.0)
+  - Optional Malayalam Beta models (`node scripts/download-malayalam-model.js`): AI4Bharat `IndicConformer-ml` int8 (MIT / CC-BY-4.0) and optional ARTPARK-IISc `SraVaani-1.0` int8 CTC (MIT)
 
 ## Code Signing Policy
 
