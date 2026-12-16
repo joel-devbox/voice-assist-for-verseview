@@ -36,7 +36,7 @@ Unsigned Windows installers (`Setup.exe`, `VoiceAssist.exe`) trigger **Microsoft
 ## Recommendation
 1. **Recommended path:** **SignPath Foundation** (free for Apache-2.0 open-source projects — **$0 ongoing cost**, ideal for a free church community tool).
 2. **Launch sequence:**
-   - Publish the release candidates (currently **`v1.0.0-rc.4`**) unsigned as a GitHub Pre-Release with `SHA256SUMS.txt` and clear SmartScreen instructions (*"More info → Run anyway"*).
+   - Publish the release candidates (currently **`v1.0.0-rc.5`**) unsigned as a GitHub Pre-Release with `SHA256SUMS.txt` and clear SmartScreen instructions (*"More info → Run anyway"*).
    - Once the public repo `joel-devbox/voice-assist-for-verseview` is live with `PRIVACY.md`, `SECURITY.md`, `LICENSE` (Apache-2.0), and `.github/workflows/ci-release.yml`, apply to **SignPath Foundation** (requires the public repo URL to exist first).
    - Add the SignPath signing step to `.github/workflows/ci-release.yml` for **`v1.0.0`** final.
    - *(Fallback: if SignPath review takes too long or you want instant day-1 SmartScreen trust for a broader launch, **Azure Artifact Signing** at ~$10/mo is the cleanest paid fallback.)*

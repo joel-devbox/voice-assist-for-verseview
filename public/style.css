@@ -251,6 +251,12 @@ select, .key-input, .test-bar input {
   background: rgba(30, 41, 59, 0.55);
 }
 
+/* a verse recognised as being read aloud: a suggestion the operator can present with a click */
+.verse-card.suggestion {
+  border: 1px dashed #d97706;
+  background: rgba(120, 53, 15, 0.18);
+}
+
 .verse-card-head {
   display: flex;
   justify-content: space-between;

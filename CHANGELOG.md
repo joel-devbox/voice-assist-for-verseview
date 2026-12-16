@@ -2,6 +2,13 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.5] - 2026-12-16 (Pre-Release)
+First update after the church-laptop test of rc.4.
+### Added
+- **Reading suggestions in the Malayalam modes:** a verse recognised as being read aloud (matched on the Malayalam Bible text) appears as an amber **"Heard being read"** suggestion card that can be presented with a click (never automatically, no Ctrl+1/2/3). On 27 labelled references in three Malayalam sermons the hits went from 8 to 14 (the extra cards were nearly all real verses). On by default in the Malayalam modes, off in English; an explicit choice (`quoteMatcher` setting) overrides it.
+### Changed
+- In the Malayalam modes the live line shows *Listening?* instead of the English engine's guesses (they were nonsense for Malayalam speech) until the Manglish text arrives.
+
 ## [1.0.0-rc.4] - 2026-12-15 (Pre-Release)
 Install-and-run fixes for the first Malayalam release, plus Worship mode and a safer screen. **Please use rc.4 instead of rc.3**: rc.3's Setup.exe did not contain the Malayalam decoder, so Malayalam mode could not start.
 ### Added

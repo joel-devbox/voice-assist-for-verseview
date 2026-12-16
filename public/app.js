@@ -148,7 +148,7 @@ async function loadInitialConfig() {
     if (aboutMeta) {
       const sec = cfg.secondaryBible ? ` + ${cfg.secondaryBible}` : ' (Single version)';
       aboutMeta.innerHTML = `
-        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.4'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
+        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.5'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
         <div><strong>VerseVIEW Bibles:</strong> ${cfg.primaryBible || 'English (KJV)'}${sec}</div>
       `;
     }
@@ -414,9 +414,16 @@ function connectEventStream() {
 
     if (msg.type === 'partial') {
       if (!isListening) return;
-      $('interimLine').textContent = msg.text || 'Listening...';
-      transcriptModel.onPartial({ text: msg.text, tAudio: msg.tAudio ?? (Date.now() / 1000) });
-      renderTranscript();
+      // In the Malayalam modes the live English engine only produces nonsense for Malayalam speech (it shows "WHAT DIM
+      // ADD" before the Manglish line appears), so show a plain listening message until the real transcript arrives.
+      const malayalamMode = $('languageSelect') && $('languageSelect').value !== 'en';
+      if (malayalamMode) {
+        $('interimLine').textContent = 'Listening… (Malayalam text appears when the sentence ends)';
+      } else {
+        $('interimLine').textContent = msg.text || 'Listening...';
+        transcriptModel.onPartial({ text: msg.text, tAudio: msg.tAudio ?? (Date.now() / 1000) });
+        renderTranscript();
+      }
       if ('prevContext' in msg) prevSermonContext = msg.prevContext;
       if ('pinnedContext' in msg) pinnedSermonContext = msg.pinnedContext;
       if (msg.context) {
@@ -632,6 +639,7 @@ function addDetectedMatches(matches) {
     $('autoPresentToggle').checked &&
     top.eventType === 'confirmed' &&
     top.matchType !== 'quoted_whole_bible' &&
+    top.cardType !== 'quoted' && // a verse recognised as being read aloud is only ever a suggestion
     (top.confidence || 0) >= 0.8
   ) {
     const topCard = $('verseQueue').querySelector('.verse-card');
@@ -651,18 +659,23 @@ function renderVerseQueue() {
   let confirmedIdx = 0;
   detectedVerses.forEach((v) => {
     const isQuoted = v.cardType === 'quoted';
-    const isProvisional = v.eventType === 'candidate';
+    // A verse recognised as being READ aloud is a suggestion: it can be presented with a click, but never automatically
+    // and never with Ctrl+1/2/3. Other candidate cards are early Pass-1 previews that cannot be presented.
+    const isSuggestion = isQuoted && v.eventType === 'candidate';
+    const isProvisional = v.eventType === 'candidate' && !isSuggestion;
     const card = document.createElement('div');
-    card.className = isProvisional ? 'verse-card provisional' : 'verse-card';
+    card.className = isProvisional ? 'verse-card provisional' : isSuggestion ? 'verse-card suggestion' : 'verse-card';
 
-    const shortcut = !isProvisional && confirmedIdx < 3 ? ` (Ctrl+${confirmedIdx + 1})` : '';
-    if (!isProvisional) confirmedIdx++;
+    const shortcut = !isProvisional && !isSuggestion && confirmedIdx < 3 ? ` (Ctrl+${confirmedIdx + 1})` : '';
+    if (!isProvisional && !isSuggestion) confirmedIdx++;
     const pct = Math.round((v.confidence || 0.8) * 100);
     const showDebug = Boolean($('whyNotToggle')?.checked);
     const quotedPrefix = isQuoted ? 'Quoted · ' : '';
-    const badgeText = isProvisional
-      ? (showDebug ? `${quotedPrefix}Preview · ${v.matchType} · ${pct}%` : `${quotedPrefix}Preview · ${pct}%`)
-      : (showDebug ? `${quotedPrefix}${v.matchType} · ${pct}%` : `${quotedPrefix}${pct}%`);
+    const badgeText = isSuggestion
+      ? `Heard being read · ${pct}%`
+      : isProvisional
+        ? (showDebug ? `${quotedPrefix}Preview · ${v.matchType} · ${pct}%` : `${quotedPrefix}Preview · ${pct}%`)
+        : (showDebug ? `${quotedPrefix}${v.matchType} · ${pct}%` : `${quotedPrefix}${pct}%`);
     const currentVNum = v.activeVerse || v.verseNum;
     const activeEntry =
       Array.isArray(v.rangeVerses) && v.rangeVerses.length > 1
@@ -940,7 +953,7 @@ document.addEventListener('keydown', (e) => {
     const confirmedList = detectedVerses.filter((v) => v.eventType !== 'candidate');
     if (confirmedList[idx]) {
       e.preventDefault();
-      const confirmedCards = [...$('verseQueue').querySelectorAll('.verse-card:not(.provisional)')];
+      const confirmedCards = [...$('verseQueue').querySelectorAll('.verse-card:not(.provisional):not(.suggestion)')];
       const v = confirmedList[idx];
       presentVerse({ ...v, verseNum: v.activeVerse || v.verseNum }, confirmedCards[idx]);
     }
