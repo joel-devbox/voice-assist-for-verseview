@@ -575,3 +575,41 @@ test('worship: lets go of a scheduled song when an unscheduled library song is b
   assert.equal(lost, true);
   assert.equal(f.cur, null);
 });
+
+test('SongSuggester: suggests unscheduled song after 3-utterance streak, ignores interjections/tongues/scheduled songs', () => {
+  const { SongSuggester } = require(path.join(__dirname, '..', 'lib', 'songs', 'songSuggester.js'));
+  const { validateUiEvent } = require(path.join(__dirname, '..', 'lib', 'protocolValidator.js'));
+  const lib = [
+    { id: 101, subcat: '101', name: 'Song Alpha', lyrics: SONG_A.lyrics, lyrics2: SONG_A.lyrics2 },
+    { id: 202, subcat: '202', name: 'Song Beta', lyrics: SONG_B.lyrics, lyrics2: SONG_B.lyrics2 },
+  ];
+  const sug = new SongSuggester(lib);
+
+  // Interjections and short tongues/prayer fragments never trigger suggestions
+  assert.equal(sug.observe(['Hallelujah! Amen! Sthothram!'], 1), null);
+  assert.equal(sug.observe(['ra ba sha ka'], 3), null);
+  assert.equal(sug.observe(['stop praying praise the lord amen'], 5), null);
+
+  // Singing SONG_B clearly triggers suggestion on 3rd utterance
+  const bLines = buildSongProfile(SONG_B, { twoLines: false }).slides[1].lines;
+  const r1 = sug.observe([`${bLines[0]} ${bLines[1]}`], 10);
+  const r2 = sug.observe([`${bLines[2]} ${bLines[3]}`], 14);
+  const r3 = sug.observe([`${bLines[0]} ${bLines[1]} ${bLines[2]}`], 18);
+  assert.equal(r1, null);
+  assert.equal(r2, null);
+  assert.ok(r3 && r3.songId === 202 && r3.number === '202');
+
+  // If song 202 is already scheduled (excluded), it must not be suggested
+  sug.reset();
+  const excludeSongIds = new Set(['202']);
+  assert.equal(sug.observe([`${bLines[0]} ${bLines[1]}`], 30, { excludeSongIds }), null);
+  assert.equal(sug.observe([`${bLines[2]} ${bLines[3]}`], 34, { excludeSongIds }), null);
+  assert.equal(sug.observe([`${bLines[0]} ${bLines[1]} ${bLines[2]}`], 38, { excludeSongIds }), null);
+
+  // Worship state payload with suggestion passes strict UI schema validation
+  const check = validateUiEvent({
+    type: 'worship',
+    worship: { active: true, autoSwitch: false, songs: [], current: null, suggestion: r3, error: null },
+  });
+  assert.equal(check.ok, true, JSON.stringify(check.errors));
+});

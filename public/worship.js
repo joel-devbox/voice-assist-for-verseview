@@ -101,6 +101,37 @@
       frag.appendChild(makeNode('div', 'worship-warn', `VerseVIEW: ${state.error}`));
     }
 
+    // 2b. Unscheduled song suggestion banner (never auto-switched; operator clicks to follow lyrics)
+    if (state.suggestion && state.suggestion.songId) {
+      const sg = state.suggestion;
+      const box = makeNode('div', 'worship-suggestion');
+      const numPart = sg.number ? `#${sg.number} ` : '';
+      const pct = Math.round((sg.confidence || 0) * 100);
+      box.appendChild(makeNode('span', 'worship-suggestion-text', `Unscheduled song heard: ${numPart}${sg.title || 'Untitled'} (${pct}%)`));
+      const actions = makeNode('div', 'worship-suggestion-actions');
+      const followBtn = makeNode('button', 'btn small primary', 'Follow lyrics');
+      followBtn.type = 'button';
+      followBtn.addEventListener('click', async () => {
+        const res = await apiPost('/api/worship/suggest/follow', { songId: sg.songId });
+        const data = await res.json().catch(() => ({}));
+        if (data && data.worship) state = { ...state, ...data.worship };
+        render();
+      });
+      const dismissBtn = makeNode('button', 'btn small', 'Dismiss');
+      dismissBtn.type = 'button';
+      dismissBtn.addEventListener('click', async () => {
+        const res = await apiPost('/api/worship/suggest/dismiss', {});
+        const data = await res.json().catch(() => ({}));
+        if (data && data.worship) state = { ...state, ...data.worship };
+        else state.suggestion = null;
+        render();
+      });
+      actions.appendChild(followBtn);
+      actions.appendChild(dismissBtn);
+      box.appendChild(actions);
+      frag.appendChild(box);
+    }
+
     // 3. Scheduled song pills
     const c = state.current;
     const detectedKey = c ? `${c.itemId || c.songId || ''}` : null;

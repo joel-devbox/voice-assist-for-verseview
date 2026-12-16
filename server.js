@@ -271,7 +271,7 @@ const server = http.createServer(async (req, res) => {
         pinHint: auth.pin || '',
         asrInstalled: asrManager.isInstalled(),
         sessionToken: SESSION_TOKEN,
-        appVersion: PKG.version || '1.0.0-rc.6',
+        appVersion: PKG.version || '1.0.0-rc.7',
         parser: st.parser || 'v2',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
         secondaryBible: bibleStore.secondaryVersionName || null,
@@ -298,7 +298,7 @@ const server = http.createServer(async (req, res) => {
       }
       const st = asrManager.getStatus();
       const out = exportLogsZip({
-        appVersion: PKG.version || '1.0.0-rc.6',
+        appVersion: PKG.version || '1.0.0-rc.7',
         parser: st.parser || 'v2',
         model: st.model || '',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
@@ -365,6 +365,14 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && urlPath === '/api/worship/auto') {
       return sendJson(res, 200, { ok: true, worship: songSession.setAutoSwitch(Boolean(parsedPostBody.autoSwitch)) });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/worship/suggest/follow') {
+      return sendJson(res, 200, { ok: true, worship: songSession.followSuggestion(parsedPostBody.songId) });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/worship/suggest/dismiss') {
+      return sendJson(res, 200, { ok: true, worship: songSession.dismissSuggestion() });
     }
 
     if (req.method === 'POST' && urlPath === '/api/verseview/control') {

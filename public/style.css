@@ -597,3 +597,21 @@ body.show-why-not .why-not-trace {
   color: var(--text);
   white-space: pre-line;
 }
+
+.worship-suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(245, 158, 11, 0.7);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 13px;
+}
+.worship-suggestion-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
