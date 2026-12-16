@@ -615,3 +615,6 @@ body.show-why-not .why-not-trace {
   gap: 6px;
   flex-shrink: 0;
 }
+
+.worship-suggestion-info { flex: 1; min-width: 0; }
+.worship-suggestion-preview { font-size: 11px; color: #cbd5e1; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

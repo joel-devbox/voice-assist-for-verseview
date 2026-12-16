@@ -100,6 +100,20 @@ function updateContextBadge() {
     $('contextBadge').textContent = `${prefix}${sermonContext.englishBook}${chPart}${vPart}${ml}`;
     $('contextBadge').style.color = pinnedSermonContext ? '#86efac' : '#93c5fd';
   }
+  const returnBtn = $('returnAnchorBtn');
+  if (returnBtn) {
+    const hint = (sermonContext && sermonContext.returnToAnchorHint) || null;
+    const domAnchor = (sermonContext && sermonContext.dominantAnchor) || null;
+    if (domAnchor && sermonContext && (domAnchor.bookNum !== sermonContext.bookNum || domAnchor.chapter !== sermonContext.chNum)) {
+      returnBtn.style.display = 'inline-flex';
+      returnBtn.textContent = `Return: ${domAnchor.book} ${domAnchor.chapter}`;
+      const isFreshHint = hint && Date.now() - hint.at < 15000;
+      returnBtn.style.color = isFreshHint ? '#fde047' : '#93c5fd';
+      returnBtn.style.borderColor = isFreshHint ? '#ca8a04' : '';
+    } else {
+      returnBtn.style.display = 'none';
+    }
+  }
   const pinBtn = $('pinContextBtn');
   if (pinBtn) {
     if (pinnedSermonContext && pinnedSermonContext.bookNum) {
@@ -148,7 +162,7 @@ async function loadInitialConfig() {
     if (aboutMeta) {
       const sec = cfg.secondaryBible ? ` + ${cfg.secondaryBible}` : ' (Single version)';
       aboutMeta.innerHTML = `
-        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.7'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
+        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.8'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
         <div><strong>VerseVIEW Bibles:</strong> ${cfg.primaryBible || 'English (KJV)'}${sec}</div>
       `;
     }
@@ -931,6 +945,12 @@ $('prevContextBtn').addEventListener('click', async () => {
 $('pinContextBtn').addEventListener('click', async () => {
   await apiPost('/api/context/pin');
 });
+
+if ($('returnAnchorBtn')) {
+  $('returnAnchorBtn').addEventListener('click', async () => {
+    await apiPost('/api/context/return-anchor');
+  });
+}
 
 document.querySelectorAll('[data-ctrl]').forEach((btn) => {
   btn.addEventListener('click', async () => {

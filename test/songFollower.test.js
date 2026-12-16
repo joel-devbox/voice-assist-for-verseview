@@ -544,8 +544,14 @@ test('locked song survives the leader talking over it and the crowd carrying on'
   }
   assert.equal(f.cur.slide, before);
   const next = f.profiles[0].slides[2].lines;
-  for (const l of next) f.observe([l, l], (t += 4));
-  assert.ok(f.cur.slide >= 2);
+  let reachedSlide2 = false;
+  for (const l of next) {
+    f.observe([l, l], (t += 4));
+    if (f.cur.slide === 2) reachedSlide2 = true;
+  }
+  assert.equal(reachedSlide2, true);
+  // After finishing the tail of Stanza 2, Pallavi default anticipates Chorus (slide 0)
+  assert.equal(f.cur.slide, 0);
 });
 
 test('leader cue: the first line of another verse moves ahead of the crowd', () => {
@@ -612,4 +618,146 @@ test('SongSuggester: suggests unscheduled song after 3-utterance streak, ignores
     worship: { active: true, autoSwitch: false, songs: [], current: null, suggestion: r3, error: null },
   });
   assert.equal(check.ok, true, JSON.stringify(check.errors));
+});
+
+test('Pallavi default: Stanza 1 immediately anticipates Chorus, and 2-line single-utterance tail preempts cleanly', () => {
+  const s = song(
+    99,
+    slide('pallavi first line alpha', 'pallavi second line beta'),
+    slide('1 stanza one line gamma', 'stanza one ending delta'),
+    slide('2 stanza two line epsilon', 'stanza two ending zeta')
+  );
+  const f = new SongFollower([s], { twoLines: true });
+  let t = 0;
+  // Lock on Chorus (slide 0), finish both lines in one utterance -> anticipates Stanza 1 (slide 1)
+  const r0 = f.observe(['pallavi first line alpha'], (t += 3));
+  assert.equal(r0.slide, 0);
+  const pre1 = f.observe(['pallavi first line alpha pallavi second line beta'], (t += 3));
+  assert.equal(pre1.switched, true);
+  assert.equal(pre1.reason, 'preempt');
+  assert.equal(pre1.slide, 1);
+
+  // Confirm Stanza 1 and finish both lines in one utterance -> immediately anticipates Chorus (slide 0), NOT Stanza 2!
+  const conf1 = f.observe(['stanza one line gamma'], (t += 3));
+  assert.equal(conf1.reason, 'preempt confirmed');
+  const preChorus = f.observe(['stanza one line gamma stanza one ending delta'], (t += 3));
+  assert.equal(preChorus.switched, true);
+  assert.equal(preChorus.reason, 'preempt');
+  assert.equal(preChorus.slide, 0);
+
+  // Strophic hymn where slide 0 starts with "1 " and trailing unnumbered tag slides exist (#1602 archetype):
+  // NO slide is marked isChorus, so Stanza 1 advances sequentially to Stanza 2 (slide 1), never to the trailing tag.
+  const strophic = song(
+    1602,
+    slide('1 krooshil kandu njaan nin snehatthe', 'pakaram enthu nalkum njaanini alpha'),
+    slide('2 srishtikalil njaan kandu karaviruthe', 'pakaram enthu nalkum njaanini beta'),
+    slide('pakaram enthu nalkum njaanini alpha', 'hyadayam poonnamaay nalkunnu naathhane')
+  );
+  const prof = buildSongProfile(strophic, { twoLines: false });
+  assert.equal(prof.slides.some((sl) => sl.isChorus), false);
+});
+
+
+test('Bundle B: split-verse Part A -> Part B guard advances instead of premature Chorus jump', () => {
+  const splitSong = {
+    id: 901,
+    title: 'Split Verse Song',
+    lyrics:
+      'Pallavi choriyum anugraham<BR>paadidum njaan enneshuve<slide>' +
+      '1 Daivathin sneham kaanumpol<BR>hridayam thurannu sthuthikkumbol<slide>' +
+      'Enkilum koode nadakkum naathan<BR>kai vidilla orikkalum<slide>' +
+      '2 Nithya jeevan nalkum daivam<BR>ennum en koode undu<slide>',
+  };
+  const f = new SongFollower([splitSong], { twoLines: false });
+  // Lock on slide 1 (Part A of Stanza 1, ends with "-umbol")
+  const r1 = f.observe('daivathin sneham kaanumpol hridayam thurannu sthuthikkumbol', 1.0);
+  assert.equal(r1.songId, 901);
+  assert.equal(r1.slide, 1);
+  // Next slide must be 2 (Part B starting with "Enkilum"), NOT Chorus slide 0!
+  assert.equal(f._predictNextSlide(0, 1), 2);
+  // After Part B (slide 2), next slide returns to Chorus (slide 0)
+  assert.equal(f._predictNextSlide(0, 2), 0);
+});
+
+test('Bundle B: Operator Wins Command-9 cooldown ignores own advance (1.5s grace) and holds on manual override', async () => {
+  const SongSession = require(path.join(__dirname, '..', 'lib', 'songs', 'songSession.js'));
+  let pollPayload = JSON.stringify({ content1: 'yeshuve ninte snehathal', content2: 'njan jeevikkum ennennum' });
+  let presented = [];
+  const mockClient = {
+    async getEvent() {
+      return {
+        id: 'ev1',
+        name: 'Sunday',
+        showTwoLines: false,
+        items: [{ itemId: 'it1', type: 'lyrics', active: true, title: 'Yeshuve', source: { songId: 10 }, content: { lyrics: SONG_A.lyrics } }],
+      };
+    },
+    async presentSlide(evId, itemId, slide) {
+      presented.push(slide);
+    },
+    async control(action) {
+      if (action === 'status') return pollPayload;
+      return '';
+    },
+  };
+  const session = new SongSession({ client: mockClient, statusPollMs: 5000, statusGraceMs: 0, operatorHoldMs: 5000 });
+  await session.start({ eventId: 'ev1', autoSwitch: true });
+  session.observe('yeshuve ninte snehathal njan jeevikkum ennennum halleluyya paadidum', 1.0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(presented.length, 1);
+
+  // First poll establishes baseline after our own advance (must NOT trigger operator hold)
+  await session._checkVerseViewStatus();
+  assert.equal(session.operatorHoldUntil, 0);
+
+  // Operator manually changes VerseVIEW to Stanza 1 ("paapam neekki")
+  pollPayload = JSON.stringify({ content1: 'paapam neekki raksha thannu', content2: 'krupayaal njan rekshappedum' });
+  await session._checkVerseViewStatus();
+  assert.ok(session.operatorHoldUntil > Date.now(), 'Expected operatorHoldUntil cooldown');
+
+  // While in cooldown, a slide switch must NOT call presentSlide
+  const beforeCount = presented.length;
+  session.observe('shaanthi thanna naathaa ninne vaazhthidunnu', 5.0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(presented.length, beforeCount);
+  session.stop();
+});
+
+test('Bundle B: prayer HOLD checks active song lyrics before suppressing SongSuggester', async () => {
+  const SongSession = require(path.join(__dirname, '..', 'lib', 'songs', 'songSession.js'));
+  const songWithAaraadhikkaam = {
+    id: 77,
+    title: 'Aaraadhikkaam',
+    lyrics: 'nammukku aaraadhikkaam daivathine<BR>halleluyya paadidaam<slide>1 sthuthikkam ennum<BR>mahathwam nalkam<slide>',
+  };
+  const session = new SongSession({ client: { async getEvent() { return { id: 'e', items: [{ itemId: 'i', type: 'lyrics', active: true, title: 'Aaraadhikkaam', source: { songId: 77 }, content: { lyrics: songWithAaraadhikkaam.lyrics } }] }; } } });
+  await session.start({ eventId: 'e', autoSwitch: false });
+  session.observe('nammukku aaraadhikkaam daivathine halleluyya paadidaam', 1.0);
+  // "aaraadhikkaam" IS in active song lyrics -> must NOT set suggester hold
+  session.observe('aaraadhikkaam', 3.0);
+  assert.ok(session._suggesterHoldUntil < 0);
+  // "kannukal adachu" is NOT in active song lyrics -> MUST set suggester hold
+  session.observe('kannukal adachu', 5.0);
+  assert.ok(session._suggesterHoldUntil >= 14.0);
+  session.stop();
+});
+
+
+test('detectChorusGroups: verse-first Slide 1 Chorus (#545/#1943), explicit labels, and strophic preservation (#1602)', () => {
+  const { detectChorusGroups } = require(path.join(__dirname, '..', 'lib', 'songs', 'songText.js'));
+  // Verse-first (#545/#1943 style): 1 -> unnumbered Chorus -> 2 -> 3
+  const verseFirst = ['1 Daaveede polennum<BR>halleluyya', 'Swarggeeya theeyaal<BR>raajaavinennum', '2 Aaraadhippaan vere', '3 Angente upanidhi'];
+  assert.deepEqual([...detectChorusGroups(verseFirst)], [1]);
+
+  // Explicit label
+  const labeled = ['1 Verse one', 'Pallavi: En Yeshuve', '2 Verse two'];
+  assert.deepEqual([...detectChorusGroups(labeled)], [1]);
+
+  // 2-slide Pallavi + Anupallavi
+  const twoSlide = ['En Yeshuve line 1', 'Ninte sneham line 2', '1 Charanam one', '2 Charanam two'];
+  assert.deepEqual([...detectChorusGroups(twoSlide)], [0, 1]);
+
+  // Strophic hymn (#1602): 1, 2, 3 + trailing tag slides -> empty set
+  const strophic = ['1 Krushil kandu', '2 Stanza two', '3 Stanza three', 'Pakaram enthu nalkum'];
+  assert.equal(detectChorusGroups(strophic).size, 0);
 });

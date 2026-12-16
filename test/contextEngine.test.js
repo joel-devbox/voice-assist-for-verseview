@@ -2502,3 +2502,97 @@ test('ml-service: Parakeet gibberish BOOK_MENTION does not hijack anchor, and de
   assert.equal(ce2.getState().book, 'Genesis');
   assert.equal(ce2.getState().chapter, 14);
 });
+
+
+test('Bundle A: bhaagam/part guard, yohannaan/velipaadu lookahead, author decoys, downward & relative cues', () => {
+  const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service' });
+
+  // 1. John 3:16 followed by "രണ്ടാം ഭാഗം" / "second part" must NOT emit verse 2 or chapter 2
+  const j316 = ce.process({ type: 'final', text: 'John 3:16', tStart: 1, tEnd: 3 });
+  assert.equal(j316[0].ref.book, 'John');
+  assert.equal(j316[0].ref.verse, 16);
+  const part2 = ce.process({ type: 'final', text: '...', altText: 'രണ്ടാം ഭാഗം നോക്കാം', altLang: 'ml', tStart: 4, tEnd: 6 });
+  assert.equal(part2.length, 0);
+  const part2En = ce.process({ type: 'final', text: 'second part', tStart: 7, tEnd: 8 });
+  assert.equal(part2En.length, 0);
+
+  // 2. "യോഹന്നാൻ എഴുതിയ വെളിപ്പാട് പുസ്തകം ഒന്നാം അധ്യായം" -> Revelation 1 (not Gospel of John)
+  const rev = ce.process({
+    type: 'final',
+    text: '...',
+    altText: 'യോഹന്നാൻ എഴുതിയ വെളിപ്പാട് പുസ്തകം ഒന്നാം അധ്യായം മൂന്നാം വാക്യം',
+    altLang: 'ml',
+    tStart: 10,
+    tEnd: 14,
+  });
+  assert.equal(rev.length, 1);
+  assert.equal(rev[0].ref.book, 'Revelation');
+  assert.equal(rev[0].ref.chapter, 1);
+  assert.equal(rev[0].ref.verse, 3);
+
+  // 3. Author decoy ("പൗലോസ് പറയുന്നു") must NOT trigger any book
+  const decoy = ce.process({ type: 'final', text: '...', altText: 'പൗലോസ് പറയുന്നു മൂന്ന് വർഷം മുമ്പ്', altLang: 'ml', tStart: 16, tEnd: 19 });
+  assert.equal(decoy.length, 0);
+
+  // 4. Open-ended downward reading ("അഞ്ച് മുതൽ താഴോട്ട്") and "തൊട്ടു താഴെ" (next verse)
+  const down = ce.process({ type: 'final', text: '...', altText: 'അഞ്ച് മുതൽ താഴോട്ട് വായിക്കാം', altLang: 'ml', tStart: 21, tEnd: 23 });
+  assert.equal(down.length, 1);
+  assert.equal(down[0].ref.book, 'Revelation');
+  assert.equal(down[0].ref.chapter, 1);
+  assert.equal(down[0].ref.verse, 5);
+  const nextDown = ce.process({ type: 'final', text: '...', altText: 'തൊട്ടു താഴെ', altLang: 'ml', tStart: 25, tEnd: 27 });
+  assert.equal(nextDown.length, 1);
+  assert.equal(nextDown[0].ref.verse, 6);
+});
+
+test('Bundle A: right-to-left 6s buffer with explicit-marker guard, and thirichu varaam anchor return', () => {
+  const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service' });
+
+  // Casual number without structural marker ("മൂന്ന് വർഷം മുമ്പ്") + book 3s later must NOT bind as Isaiah 3
+  ce.process({ type: 'final', text: '...', altText: 'മൂന്ന് വർഷം മുമ്പ്', altLang: 'ml', tStart: 1, tEnd: 2 });
+  const isBare = ce.process({ type: 'final', text: '...', altText: 'യെശയ്യാവ് പറയുന്നു', altLang: 'ml', tStart: 4, tEnd: 5 });
+  assert.equal(isBare.length, 0);
+
+  // Explicit structural marker ("ഏഴാം അധ്യായം ഒന്ന് മുതൽ മൂന്ന് വരെ") + book within 6s (no active book) -> Acts 7:1-3
+  const ceRtl = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service' });
+  ceRtl.process({ type: 'final', text: '...', altText: 'ഏഴാം അധ്യായം ഒന്ന് മുതൽ മൂന്ന് വരെ', altLang: 'ml', tStart: 10, tEnd: 13 });
+  const rtl = ceRtl.process({ type: 'final', text: '...', altText: 'അപ്പൊസ്തലപ്രവൃത്തികൾ', altLang: 'ml', tStart: 15, tEnd: 17 });
+  assert.equal(rtl.length, 1);
+  assert.equal(rtl[0].ref.book, 'Acts');
+  assert.equal(rtl[0].ref.chapter, 7);
+  assert.equal(rtl[0].ref.verse, 1);
+  assert.equal(rtl[0].ref.verseEnd, 3);
+  assert.equal(rtl[0].autoPresentAllowed, false);
+
+  // Same-utterance right-to-left order
+  const ceSame = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service' });
+  const rtlSame = ceSame.process({
+    type: 'final',
+    text: '...',
+    altText: 'ഏഴാം അധ്യായം ഒന്ന് മുതൽ മൂന്ന് വരെ അപ്പൊസ്തലപ്രവൃത്തികൾ',
+    altLang: 'ml',
+    tStart: 20,
+    tEnd: 24,
+  });
+  assert.equal(rtlSame.length, 1);
+  assert.equal(rtlSame[0].ref.book, 'Acts');
+  assert.equal(rtlSame[0].ref.chapter, 7);
+  assert.equal(rtlSame[0].ref.verse, 1);
+
+  // Anchor return: build dominant anchor (Romans 8), visit Psalm 23, then say "തിരിച്ചു വരാം" vs "ആ ഭാഗത്തേക്ക് തിരിച്ചു വരാം"
+  const ceRet = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service' });
+  ceRet.process({ type: 'final', text: 'Romans 8 verse 1', tStart: 1, tEnd: 3 });
+  ceRet.process({ type: 'final', text: 'Romans 8 verse 28', tStart: 5, tEnd: 7 });
+  ceRet.process({ type: 'final', text: 'Turn to Psalm 23 verse 1', tStart: 10, tEnd: 12 });
+  // Rhetorical bare "തിരിച്ചു വരാം" highlights button only, emits 0 cards
+  const bareRet = ceRet.process({ type: 'final', text: '...', altText: 'തിരിച്ചു വരാം', altLang: 'ml', tStart: 15, tEnd: 16 });
+  assert.equal(bareRet.length, 0);
+  assert.ok(ceRet.lastReturnToAnchorHint);
+  assert.equal(ceRet.lastReturnToAnchorHint.book, 'Romans');
+  // With passage noun ("ആ ഭാഗത്തേക്ക് തിരിച്ചു വരാം") -> emits preview-only card for Romans 8
+  const nounRet = ceRet.process({ type: 'final', text: '...', altText: 'ആ ഭാഗത്തേക്ക് തിരിച്ചു വരാം', altLang: 'ml', tStart: 18, tEnd: 20 });
+  assert.equal(nounRet.length, 1);
+  assert.equal(nounRet[0].ref.book, 'Romans');
+  assert.equal(nounRet[0].ref.chapter, 8);
+  assert.equal(nounRet[0].autoPresentAllowed, false);
+});

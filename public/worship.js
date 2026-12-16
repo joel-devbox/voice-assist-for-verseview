@@ -51,6 +51,19 @@
     if (state.eventName) titleWrap.appendChild(makeNode('span', 'badge', state.eventName));
     header.appendChild(titleWrap);
     const headerBadges = makeNode('div', 'worship-header-title');
+    const jumpChorusBtn = makeNode('button', 'btn small', 'Jump to Pallavi');
+    jumpChorusBtn.type = 'button';
+    jumpChorusBtn.title = 'Jump immediately to Chorus / Pallavi slide';
+    jumpChorusBtn.addEventListener('click', async () => {
+      const res = await apiPost('/api/worship/jump-chorus', {});
+      const data = await res.json().catch(() => ({}));
+      if (data && data.worship) state = { ...state, ...data.worship };
+      render();
+    });
+    headerBadges.appendChild(jumpChorusBtn);
+    if (state.operatorHoldSec > 0) {
+      headerBadges.appendChild(makeNode('span', 'badge worship-mode-suggest', `Operator hold (${state.operatorHoldSec}s)`));
+    }
     headerBadges.appendChild(makeNode('span', 'badge', 'Panic pause: Ctrl+Shift+Space'));
     headerBadges.appendChild(
       makeNode('span', `badge ${state.autoSwitch ? 'worship-mode-auto' : 'worship-mode-suggest'}`, state.autoSwitch ? 'Auto-Switch ON' : 'Suggestion only')
@@ -107,7 +120,12 @@
       const box = makeNode('div', 'worship-suggestion');
       const numPart = sg.number ? `#${sg.number} ` : '';
       const pct = Math.round((sg.confidence || 0) * 100);
-      box.appendChild(makeNode('span', 'worship-suggestion-text', `Unscheduled song heard: ${numPart}${sg.title || 'Untitled'} (${pct}%)`));
+      const infoWrap = makeNode('div', 'worship-suggestion-info');
+      infoWrap.appendChild(makeNode('div', 'worship-suggestion-text', `Unscheduled song heard: ${numPart}${sg.title || 'Untitled'} (${pct}%)`));
+      if (Array.isArray(sg.previewLines) && sg.previewLines.length) {
+        infoWrap.appendChild(makeNode('div', 'worship-suggestion-preview', sg.previewLines.join(' / ')));
+      }
+      box.appendChild(infoWrap);
       const actions = makeNode('div', 'worship-suggestion-actions');
       const followBtn = makeNode('button', 'btn small primary', 'Follow lyrics');
       followBtn.type = 'button';

@@ -237,6 +237,23 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, pinnedContext: pinned, context: asrManager.getStatus().context });
     }
 
+    if (req.method === 'POST' && urlPath === '/api/context/return-anchor') {
+      const ce = asrManager.contextEngine;
+      const anchor = ce && typeof ce.getDominantAnchor === 'function' ? ce.getDominantAnchor() : null;
+      if (anchor) {
+        ce._updateContext({
+          book: anchor.book,
+          bookNum: anchor.bookNum,
+          chapter: anchor.chapter,
+          verse: anchor.verse || 1,
+          evidenceText: 'Return to Anchor',
+          now: Date.now() / 1000,
+          forceSwitch: true,
+        });
+      }
+      return sendJson(res, 200, { ok: Boolean(anchor), anchor, context: asrManager.getStatus().context });
+    }
+
     if (req.method === 'POST' && urlPath === '/api/quit') {
       sendJson(res, 200, { ok: true, message: 'Shutting down Voice Assist for VerseVIEW...' });
       setTimeout(() => shutdown(), 120);
@@ -271,7 +288,7 @@ const server = http.createServer(async (req, res) => {
         pinHint: auth.pin || '',
         asrInstalled: asrManager.isInstalled(),
         sessionToken: SESSION_TOKEN,
-        appVersion: PKG.version || '1.0.0-rc.7',
+        appVersion: PKG.version || '1.0.0-rc.8',
         parser: st.parser || 'v2',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
         secondaryBible: bibleStore.secondaryVersionName || null,
@@ -298,7 +315,7 @@ const server = http.createServer(async (req, res) => {
       }
       const st = asrManager.getStatus();
       const out = exportLogsZip({
-        appVersion: PKG.version || '1.0.0-rc.7',
+        appVersion: PKG.version || '1.0.0-rc.8',
         parser: st.parser || 'v2',
         model: st.model || '',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
@@ -373,6 +390,10 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && urlPath === '/api/worship/suggest/dismiss') {
       return sendJson(res, 200, { ok: true, worship: songSession.dismissSuggestion() });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/worship/jump-chorus') {
+      return sendJson(res, 200, { ok: true, worship: songSession.jumpToChorus() });
     }
 
     if (req.method === 'POST' && urlPath === '/api/verseview/control') {
