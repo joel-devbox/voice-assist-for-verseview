@@ -2405,3 +2405,100 @@ test('ml-service constructor language option, per-language quote buffer isolatio
   const r2 = ce2.process({ type: 'final', text: 'y', altText: 'അഞ്ചാമധായം ഇരുപത്തി മൂന്ന്', altLang: 'ml', tStart: 22.5, tEnd: 25 });
   assert.deepEqual([...r1, ...r2].map((ev) => `${ev.ref.book} ${ev.ref.chapter}:${ev.ref.verse}`), ['1 Thessalonians 5:23']);
 });
+
+test('Malayalam: English book names in Malayalam script, madhyaya/muthalaa, praavashyam unit guard, and dual-engine quote fallback', () => {
+  const runMl = (utts) => {
+    const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml', followReading: false });
+    let t = 10;
+    const out = [];
+    for (const u of [].concat(utts)) {
+      for (const ev of ce.process({ type: 'final', text: u, language: 'ml', tStart: t, tEnd: t + 2 })) {
+        out.push(`${ev.ref.book} ${ev.ref.chapter}:${ev.ref.verse}${ev.ref.verseEnd ? '-' + ev.ref.verseEnd : ''}`);
+      }
+      t += 3;
+    }
+    return out;
+  };
+
+  // English book names & ordinals in Malayalam script + "ടു" numeric range
+  assert.deepEqual(runMl('ഡ്യൂട്രോണമി 32 വേഴ്സ് 48 ടു 52'), ['Deuteronomy 32:48-52']);
+  assert.deepEqual(runMl('ഫസ്റ്റ് കൊരിന്ത്യൻസ് 7 വേഴ്സ് 5'), ['1 Corinthians 7:5']);
+
+  // Garbled "മധ്യയ" chapter word + colloquial "മുതലാ"
+  assert.deepEqual(runMl('മത്തായി സുവിശേഷം പതിനൊന്നാം മധ്യയ ഏഴ് മുതലാ പതിനൊന്നാം വാക്യം'), ['Matthew 11:7-11']);
+
+  // Malayalam unit-word guard: "മൂന്ന് പ്രാവശ്യമാണ്" ("three times") after chapter must NOT emit Revelation 2:3
+  assert.deepEqual(runMl(['വെളിപ്പാട് രണ്ടാം അധ്യായത്തിൽ', 'മൂന്ന് പ്രാവശ്യമാണ് കർത്താവ് പറയുന്നത്']), []);
+
+  // Dual-engine quoteMatcher fallback: altText garbled, altText2 clean -> still catches quote
+  const ceQ = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', followReading: false, quoteMatcher: true });
+  const calls = [];
+  ceQ._quoteMatcher = {
+    match: (text, opts) => {
+      calls.push({ text, language: opts.language });
+      if (text.includes('വിശ്വസ്തനാകുന്നു')) {
+        return { bookNum: 52, book: '1 Thessalonians', chapter: 5, verse: 24, confidence: 0.72, scope: 'whole_bible', previewOnly: true, autoPresentAllowed: false };
+      }
+      return null;
+    },
+  };
+  const qEvs = ceQ.process({
+    type: 'final',
+    text: 'SOME GARBLED ENGLISH TEXT',
+    utteranceLang: 'en',
+    altText: 'നീണ്ട ഗാർബിൾഡ് മലയാളം വാചകം ഇവിടെയുണ്ട് പക്ഷേ വാക്യമില്ല',
+    altLang: 'ml',
+    altText2: 'നിങ്ങളെ വിളിക്കുന്നവൻ വിശ്വസ്തനാകുന്നു',
+    altLang2: 'ml',
+    tStart: 5,
+    tEnd: 8,
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(qEvs.length, 1);
+  assert.equal(qEvs[0].ref.book, '1 Thessalonians');
+  assert.equal(qEvs[0].ref.chapter, 5);
+  assert.equal(qEvs[0].ref.verse, 24);
+});
+
+test('ml-service: Parakeet gibberish BOOK_MENTION does not hijack anchor, and decayed anchor yields to new explicit ref', () => {
+  const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', followReading: false });
+  // Parakeet hallucinates "TURNED TO THE ROMAN" / "THEY JOB" while IndicConformer hears Malayalam
+  ce.process({
+    type: 'final',
+    text: 'ELENDOR CARS NO TURNED TO THE ROMAN AND PASSAGE IN THE ALARM',
+    altText: 'ഏതാണ്ട് കാൽ നൂറ്റാണ്ട് തുടർമാനം പാസ്റ്റർ ആയിരുന്ന ആളാണ്',
+    altLang: 'ml',
+    tStart: 70,
+    tEnd: 76,
+    language: 'ml-service',
+  });
+  assert.equal(ce.getState().book, null);
+
+  // Even 4 minutes later, a bare chapter mention must NOT attach to hallucinated Romans
+  ce.process({
+    type: 'final',
+    text: 'OR NAM OF THE IATIL',
+    altText: 'ഒന്നാം അധ്യായത്തിൽ യേശുവിനെ കണ്ടു',
+    altLang: 'ml',
+    tStart: 320,
+    tEnd: 325,
+    language: 'ml-service',
+  });
+  assert.equal(ce.getState().book, null);
+
+  // Decayed anchor (>8 min old) yields cleanly to a new uncued explicit book+ch+vs ref
+  const ce2 = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', followReading: false });
+  ce2.process({ type: 'final', text: 'Turn to Romans chapter 1 verse 16', tStart: 10, tEnd: 13, language: 'ml-service' });
+  assert.equal(ce2.getState().book, 'Romans');
+  ce2.process({
+    type: 'final',
+    text: 'Genesis 14 verse 19',
+    altText: 'ഉല്പത്തി പതിനാലാം അധ്യായം പത്തൊൻപതാം വാക്യം',
+    altLang: 'ml',
+    tStart: 600,
+    tEnd: 604,
+    language: 'ml-service',
+  });
+  assert.equal(ce2.getState().book, 'Genesis');
+  assert.equal(ce2.getState().chapter, 14);
+});

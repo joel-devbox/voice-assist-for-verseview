@@ -148,7 +148,7 @@ async function loadInitialConfig() {
     if (aboutMeta) {
       const sec = cfg.secondaryBible ? ` + ${cfg.secondaryBible}` : ' (Single version)';
       aboutMeta.innerHTML = `
-        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.5'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
+        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.6'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
         <div><strong>VerseVIEW Bibles:</strong> ${cfg.primaryBible || 'English (KJV)'}${sec}</div>
       `;
     }
