@@ -3,7 +3,7 @@
 ; Bundles portable Node.js + embedded Python with hash-verified wheels.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0-rc.8"
+  #define AppVersion "1.0.0-rc.9"
 #endif
 #ifndef StagingDir
   #define StagingDir "staging"
@@ -48,8 +48,8 @@ Name: "{group}\Uninstall Voice Assist for VerseVIEW"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\Voice Assist for VerseVIEW"; Filename: "{app}\VoiceAssist.exe"; IconFilename: "{app}\VoiceAssist.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-models.js"""; WorkingDir: "{app}"; StatusMsg: "Downloading and verifying the English speech models (about 800 MB, please wait)..."; Tasks: downloadmodels; Flags: waituntilterminated runhidden
-Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-malayalam-model.js"" --all"; WorkingDir: "{app}"; StatusMsg: "Downloading and verifying the Malayalam speech models (about 760 MB, please wait)..."; Tasks: downloadmalayalam; Flags: waituntilterminated runhidden
+Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-models.js"""; WorkingDir: "{app}"; StatusMsg: "Downloading English speech models (~800 MB) — see progress window (takes 2–5 min)..."; Tasks: downloadmodels; Flags: waituntilterminated
+Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-malayalam-model.js"" --all"; WorkingDir: "{app}"; StatusMsg: "Downloading Malayalam speech models (~760 MB) — see progress window (takes 2–5 min)..."; Tasks: downloadmalayalam; Flags: waituntilterminated
 Filename: "{app}\VoiceAssist.exe"; Description: "Launch Voice Assist for VerseVIEW"; Flags: nowait postinstall skipifsilent
 
 [Code]

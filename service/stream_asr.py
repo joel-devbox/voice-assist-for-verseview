@@ -2279,7 +2279,9 @@ def _run_ml_service_wav_concurrent_replay(
                 decode_errors_en += res["en_errors"]
                 decode_errors_ml += res["ml_errors"]
 
-                out_text = text or p1_text or ""
+                # Never resurrect Pass-1 Zipformer silence hallucinations ("AND") when Pass-2 ran cleanly and returned empty
+                p1_fallback = p1_text if (en_refiner is None or res["en_errors"] > 0) else ""
+                out_text = text or p1_fallback or ""
                 if out_text or alt_text:
                     ev_obj = {
                         "type": "final",
@@ -2522,7 +2524,9 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                     last_ml = res["last_ml_final"]
                     last_sv = res["last_sv_final"]
                     decode_sec = res["decode_sec"]
-                    final_txt = res["text"] or p1_text or res["alt_text"] or ""
+                    # Never resurrect Pass-1 Zipformer silence hallucinations ("AND") when Pass-2 ran cleanly and returned empty
+                    p1_fallback = p1_text if (en_refiner is None or res["en_errors"] > 0) else ""
+                    final_txt = res["text"] or res["alt_text"] or res["alt_text2"] or p1_fallback or ""
                     if not final_txt:
                         continue
                     ev_obj = {
@@ -2596,11 +2600,11 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                 if text != last_text:
                     last_text = text
                     last_text_change_t = t_audio
-                    if text:
+                    if text and (rms >= 0.0015 or in_speech):
                         in_speech = True
                         emit({"type": "partial", "text": text, "tAudio": round(t_audio, 3)})
 
-                if rms >= 0.003 or text:
+                if rms >= 0.003 or (text and rms >= 0.0015):
                     in_speech = True
                 rms_hist.append(rms)
                 if len(rms_hist) >= 5:
@@ -2638,7 +2642,7 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                     else:
                         audio_np = np.concatenate(utt_frames) if utt_frames else None
 
-                    if audio_np is not None and len(audio_np) >= SAMPLE_RATE // 4:
+                    if audio_np is not None and len(audio_np) >= SAMPLE_RATE // 4 and float(np.max(np.abs(audio_np))) >= 0.0015:
                         t_sp_end = t_speech_end if t_speech_end > 0 else (last_text_change_t if last_text_change_t > 0 else t_audio)
                         # Decoding runs on a worker thread so this loop keeps reading audio and updating partials
                         work_q.put((audio_np, text, t_audio, t_sp_end, ep_reason, time.perf_counter(), gain.health(t_audio), had_overlap))

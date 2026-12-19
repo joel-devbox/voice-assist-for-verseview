@@ -131,22 +131,33 @@ async function ensureMalayalamModel({ modelsDir = null, entry = MODELS_ENTRY, on
 if (require.main === module) {
   const idx = process.argv.indexOf('--models-dir');
   const modelsDir = idx >= 0 && process.argv[idx + 1] ? process.argv[idx + 1] : null;
+  let lastPrint = 0;
+  const onProgress = ({ file, index, count, done, total }) => {
+    const now = Date.now();
+    if (done < total && now - lastPrint < 1000) return;
+    lastPrint = now;
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const mbDone = (done / 1e6).toFixed(1);
+    const mbTot = (total / 1e6).toFixed(1);
+    process.stdout.write(`\r  [${index + 1}/${count}] ${pct}% (${mbDone} / ${mbTot} MB) — ${file}   `);
+    if (done >= total) process.stdout.write('\n');
+  };
   (async () => {
     if (process.argv.includes('--sravaani')) {
-      await ensureMalayalamModel({ modelsDir, entry: SRAVAANI_ENTRY });
+      await ensureMalayalamModel({ modelsDir, entry: SRAVAANI_ENTRY, onProgress });
       return;
     }
-    await ensureMalayalamModel({ modelsDir, entry: MODELS_ENTRY });
+    await ensureMalayalamModel({ modelsDir, entry: MODELS_ENTRY, onProgress });
     // --all: also the optional second engine. Its failure must not fail the installer; the app works with one engine.
     if (process.argv.includes('--all')) {
       try {
-        await ensureMalayalamModel({ modelsDir, entry: SRAVAANI_ENTRY });
+        await ensureMalayalamModel({ modelsDir, entry: SRAVAANI_ENTRY, onProgress });
       } catch (err) {
         console.log(`[WARN] Optional second Malayalam engine not installed: ${err.message}`);
       }
     }
   })().catch((err) => {
-    console.error(`[ERROR] ${err.message}`);
+    console.error(`\n[ERROR] ${err.message}`);
     process.exit(1);
   });
 }
