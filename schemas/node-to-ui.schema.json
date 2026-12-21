@@ -68,6 +68,7 @@
         "language": { "enum": ["en", "ml", "ml-service"] },
         "mlInstalled": { "type": "boolean" },
         "svInstalled": { "type": "boolean" },
+        "vocalInstalled": { "type": "boolean" },
         "modelInstall": { "type": "object" },
         "diagnosticsAvailable": { "type": "boolean" },
         "diagnostics": { "type": "boolean" },

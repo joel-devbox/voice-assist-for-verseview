@@ -2,6 +2,16 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.10] - 2026-12-21 (Pre-Release)
+### Added
+- **Worship CTC tracker (`service/worship_ctc.py`, `service/worship_ctc_prior.json`):** Closed-set soft-floor PMI + batched Viterbi + dual-gate UVR/bandpass HMM reusing `IndicConformer-ml` (`onnxruntime==1.32.0`), disk bias cache (`3 ms` warm load), parallel `UVR || BP-ORT`, and EMA adaptive `hop_sec` (`4.0–8.0 s`).
+- **2D singing-vs-speech & unscheduled-song gate** (`uvBlank - bpBlank >= 0.015 || bpBlank >= 0.86 || raw >= 2.35`, `blankMax=0.985`, `lockRawMin=1.35`, `lockPeak=2.45`, `lockSongMargin=0.55`): **10/10** real church songs locked, **0/313** negative false locks, **0** wrong-song switches.
+- **Calibrated confidence percentages** for both Worship CTC (`raw score-minus-bias` piecewise calibration) and Bible references (caps on context-anchor `85%`, fuzzy/latent `82%`, low-margin `72%`).
+### Fixed
+- **UI now enforces `autoPresentAllowed !== false`** so non-auto-presentable Malayalam/fuzzy/context cards never auto-present when Auto-Present is toggled on.
+- **Malayalam & bilingual parser precision:** Removed Latin `'for'` -> `4` number mapping, added Malayalam human/count unit guards, tightened latent `explicit_single_ch` and mixed-language fallback, suppressed stale-anchor `context_ch_vs` and range-covered duplicates, normalized `aam-dhaaya` run-together chapter endings, and tightened `ml-service` EN auto-present gating.
+- **Release export:** Included `worship_ctc.py` and `worship_ctc_prior.json` in `scripts/export-release.ps1`.
+
 ## [1.0.0-rc.5] - 2026-12-16 (Pre-Release)
 First update after the church-laptop test of rc.4.
 ### Added

@@ -99,3 +99,27 @@ test('model installer reports a failed required download', async () => {
   assert.equal(inst.status().state, 'error');
   assert.equal(inst.status().message, 'no internet');
 });
+
+
+test('model installer supports optional vocal isolation download', async () => {
+  const { ModelInstaller } = require(path.join(__dirname, '..', 'lib', 'modelInstaller.js'));
+  const inst = new ModelInstaller();
+  const seen = [];
+  inst.on('change', (s) => seen.push({ ...s }));
+  inst.start('vocal', {
+    loader: {
+      vocal: () => ({
+        async ensureVocalModel({ onProgress }) {
+          onProgress({ file: 'UVR_MDXNET_1_9703.onnx', index: 0, count: 1, done: 15, total: 30 });
+          onProgress({ file: 'UVR_MDXNET_1_9703.onnx', index: 0, count: 1, done: 30, total: 30 });
+        },
+      }),
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const last = inst.status();
+  assert.equal(last.kind, 'vocal');
+  assert.equal(last.state, 'done');
+  assert.equal(last.percent, 100);
+  assert.ok(seen.some((s) => s.percent === 50));
+});

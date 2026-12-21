@@ -4,6 +4,9 @@
 (function () {
   const el = (id) => document.getElementById(id);
   let state = { active: false, autoSwitch: false, eventName: '', songs: [], current: null, error: null, pausedReason: null };
+  let vocalInstalled = false;
+  let vocalInstallState = null; // { state, percent, message }
+  let micClipsPerMin = 0;
   let selectedItemId = null;
   let lastDetectedKey = null;
   let lastScrollKey = null;
@@ -112,6 +115,43 @@
 
     if (state.error) {
       frag.appendChild(makeNode('div', 'worship-warn', `VerseVIEW: ${state.error}`));
+    }
+
+    // 2a. Mic clipping / Windows Audio Enhancements hint
+    if (micClipsPerMin > 5) {
+      frag.appendChild(
+        makeNode('div', 'worship-warn', `Mic clipping (${Math.round(micClipsPerMin)}/min) — lower mic level to ~70% and turn off Windows Audio Enhancements.`)
+      );
+    }
+
+    // 2a2. Optional 1-click Vocal Isolation model download (UVR_MDXNET_1_9703.onnx, ~30 MB)
+    if (vocalInstalled) {
+      headerBadges.appendChild(makeNode('span', 'badge worship-mode-auto', 'Vocal Isolation: ON (UVR-9703)'));
+    } else {
+      const isoBox = makeNode('div', 'worship-warn');
+      if (vocalInstallState && vocalInstallState.state === 'installing') {
+        isoBox.appendChild(makeNode('span', null, `${vocalInstallState.message || 'Downloading Vocal Isolation model...'} (${vocalInstallState.percent || 0}%)`));
+      } else {
+        const msg = vocalInstallState && vocalInstallState.state === 'error'
+          ? `Vocal Isolation model download failed: ${vocalInstallState.message}`
+          : 'Loud band or hall reverb? Optional Vocal Isolation (~30 MB) boosts lyric tracking during congregational singing.';
+        isoBox.appendChild(makeNode('span', null, msg));
+        const isoBtn = makeNode('button', 'btn small primary', 'Enable Vocal Isolation (~30 MB)');
+        isoBtn.type = 'button';
+        isoBtn.addEventListener('click', async () => {
+          isoBtn.disabled = true;
+          const res = await apiPost('/api/models/install', { kind: 'vocal' });
+          const data = await res.json().catch(() => ({}));
+          if (!data.ok) {
+            vocalInstallState = { state: 'error', message: data.error || 'Stop listening first.' };
+          } else if (data.modelInstall) {
+            vocalInstallState = data.modelInstall;
+          }
+          renderPanel();
+        });
+        isoBox.appendChild(isoBtn);
+      }
+      frag.appendChild(isoBox);
     }
 
     // 2b. Unscheduled song suggestion banner (never auto-switched; operator clicks to follow lyrics)
@@ -307,8 +347,22 @@
     onMessage(msg) {
       if (msg.type === 'worship') state = { ...state, ...msg.worship };
       else if (msg.type === 'song') state = { ...state, current: { ...(state.current || {}), ...msg } };
-      else if (msg.type === 'status') return renderPanel();
-      else return;
+      else if (msg.type === 'level') {
+        if (msg.audioHealth && typeof msg.audioHealth.clipsPerMin === 'number') {
+          const prevWarn = micClipsPerMin > 5;
+          micClipsPerMin = msg.audioHealth.clipsPerMin;
+          if (state.active && (micClipsPerMin > 5) !== prevWarn) renderPanel();
+        }
+        return;
+      } else if (msg.type === 'status') {
+        if (typeof msg.vocalInstalled === 'boolean') vocalInstalled = msg.vocalInstalled;
+        if (msg.modelInstall && msg.modelInstall.kind === 'vocal') {
+          vocalInstallState = msg.modelInstall;
+          if (msg.modelInstall.state === 'done') vocalInstalled = true;
+        }
+        if (msg.audioHealth && typeof msg.audioHealth.clipsPerMin === 'number') micClipsPerMin = msg.audioHealth.clipsPerMin;
+        return renderPanel();
+      } else return;
       render();
     },
   };
@@ -318,7 +372,13 @@
     el('worshipEnableToggle').checked = on;
     if (on) {
       loadEvents();
-      fetch('/api/worship').then((r) => r.json()).then((d) => { if (d.ok) { state = { ...state, ...d.worship }; render(); } }).catch(() => {});
+      fetch('/api/worship').then((r) => r.json()).then((d) => {
+        if (d.ok) {
+          if (typeof d.vocalInstalled === 'boolean') vocalInstalled = d.vocalInstalled;
+          state = { ...state, ...d.worship };
+          render();
+        }
+      }).catch(() => {});
     }
   }
 

@@ -158,5 +158,156 @@ class MlServiceDecode(unittest.TestCase):
             self.assertGreater(r["decode_ml_sec"], 0.0, parallel)
 
 
+class VocalIsoTests(unittest.TestCase):
+    def test_clean_worship_audio_cuts_sub300_boom(self):
+        import numpy as np
+        import vocal_iso
+        sr = 16000
+        t = np.arange(sr * 2, dtype=np.float32) / sr
+        # Loud 80 Hz kick drum boom + quieter 1000 Hz vocal tone
+        sig = 0.8 * np.sin(2 * np.pi * 80.0 * t) + 0.1 * np.sin(2 * np.pi * 1000.0 * t)
+        out = vocal_iso.clean_worship_audio(sig, sr=sr)
+        spec_in = np.abs(np.fft.rfft(sig)) ** 2
+        spec_out = np.abs(np.fft.rfft(out)) ** 2
+        freqs = np.fft.rfftfreq(len(sig), 1.0 / sr)
+        low_in = float(spec_in[freqs < 150].sum() / spec_in.sum())
+        low_out = float(spec_out[freqs < 150].sum() / spec_out.sum())
+        self.assertGreater(low_in, 0.90)
+        self.assertLess(low_out, 0.05)
+
+    def test_rolling_worship_buffer_emits_sliding_windows(self):
+        import numpy as np
+        import vocal_iso
+        buf = vocal_iso.RollingWorshipBuffer(window_sec=8.0, hop_sec=3.0, sr=16000)
+        emits = []
+        # Feed 15 s in 200 ms chunks
+        for i in range(75):
+            w = buf.push(np.zeros(3200, dtype=np.float32))
+            if w is not None:
+                emits.append(round(len(w) / 16000.0, 1))
+        # Expect first window at 6.0 s (after 2nd 3 s hop once >=4 s), then 9 s, 12 s, 15 s
+        self.assertGreaterEqual(len(emits), 3)
+        self.assertEqual(emits[-1], 8.0)
+
+    def test_preprocess_falls_back_cleanly_without_separator(self):
+        import numpy as np
+        import vocal_iso
+        t = np.arange(16000 * 2, dtype=np.float32) / 16000.0
+        sig = 0.2 * np.sin(2 * np.pi * 600.0 * t)
+        out, dt, used_uvr = vocal_iso.preprocess_worship_audio(sig, sep=None)
+        self.assertFalse(used_uvr)
+        self.assertEqual(len(out), len(sig))
+        self.assertGreaterEqual(dt, 0.0)
+
+    def test_resample_fft_preserves_tone_and_length(self):
+        import numpy as np
+        import vocal_iso
+        t = np.arange(16000, dtype=np.float32) / 16000.0
+        sig = 0.5 * np.sin(2 * np.pi * 1000.0 * t)
+        up = vocal_iso._resample_fft(sig, 16000, 44100)
+        down = vocal_iso._resample_fft(up, 44100, 16000)
+        self.assertEqual(len(up), 44100)
+        self.assertEqual(len(down), 16000)
+        # Round-trip should match tightly away from edge
+        err = float(np.max(np.abs(down[200:-200] - sig[200:-200])))
+        self.assertLess(err, 0.02)
+
+    def test_worship_ctc_mel_viterbi_and_greedy_decode(self):
+        import numpy as np
+        import worship_ctc
+        wav = np.zeros(16000, dtype=np.float32)
+        mel, length = worship_ctc.compute_nemo_mel(wav)
+        self.assertEqual(mel.shape[0], 1)
+        self.assertEqual(mel.shape[1], 80)
+        self.assertEqual(int(length[0]), mel.shape[2])
+        # Synthetic CTC logprobs matching sequence [1, 2, 3, 4, 5, 6] strongly beat unrelated sequence
+        id2t = {i: chr(0x0D15 + i) for i in range(1, 20)}
+        id2t[256] = "<blk>"
+        lp = np.full((60, 257), -10.0, dtype=np.float32)
+        lp[:, 256] = -0.1
+        for k, tid in enumerate([1, 2, 3, 4, 5, 6]):
+            lp[5 + k * 6, tid] = -0.05
+            lp[5 + k * 6, 256] = -6.0
+        pmi = np.clip(lp - lp.mean(axis=0, keepdims=True), -8.0, 8.0)
+        sc_match = worship_ctc.viterbi_subseq_pmi(pmi, [[1], [2], [3], [4], [5], [6]])
+        sc_miss = worship_ctc.viterbi_subseq_pmi(pmi, [[10], [11], [12], [13], [14], [15]])
+        self.assertGreater(sc_match, sc_miss + 2.0)
+        dec = worship_ctc.greedy_decode_ctc(lp, id2t)
+        self.assertEqual(len(dec), 6)
+
+    def test_worship_ctc_prior_json_shape(self):
+        import json
+        import worship_ctc
+        with open(worship_ctc.default_prior_path(), encoding="utf-8") as f:
+            pr = json.load(f)
+        self.assertEqual(len(pr["mu"]), 257)
+        self.assertEqual(len(pr["sd"]), 257)
+
+    def test_worship_ctc_batch_viterbi_matches_scalar_and_soft_pmi(self):
+        import numpy as np
+        import worship_ctc
+        rng = np.random.default_rng(3)
+        lp = rng.normal(-5.0, 2.0, size=(80, 257)).astype(np.float32)
+        lp = lp - np.log(np.sum(np.exp(lp), axis=1, keepdims=True))
+        em = worship_ctc.compute_soft_pmi(lp, eps=1e-3)
+        self.assertEqual(em.shape, lp.shape)
+        sc = worship_ctc.WorshipCtcScorer(bias_cache_path="")
+        rec0 = {"fg": [[1, 2], [3], [4], [5], [6], [7]], "lgs": [[[1, 2], [3], [4]]]}
+        rec1 = {"fg": [[10], [11], [12], [13], [14], [15], [16]], "lgs": []}
+        batch = sc._build_batch([rec0, rec1])
+        b_out = worship_ctc.batch_viterbi_scores(em, batch, stay_pen=0.15, onset_boost=1.0)
+        s0 = worship_ctc.viterbi_subseq_pmi(em, rec0["fg"], stay_pen=0.15, onset_boost=1.0)
+        s1 = worship_ctc.viterbi_subseq_pmi(em, rec1["fg"], stay_pen=0.15, onset_boost=1.0)
+        self.assertAlmostEqual(float(b_out[rec0["fg_idx"]]), s0, places=5)
+        self.assertAlmostEqual(float(b_out[rec1["fg_idx"]]), s1, places=5)
+
+    def test_worship_ctc_bias_disk_cache_and_adaptive_hop(self):
+        import tempfile
+        import numpy as np
+        import vocal_iso
+        import worship_ctc
+        with tempfile.TemporaryDirectory() as td:
+            cache_p = os.path.join(td, "bias.json")
+            sc = worship_ctc.WorshipCtcScorer(bias_cache_path=cache_p)
+            sc.sess = object()  # avoid loading ONNX in unit test
+            sc.id2t = {i: chr(0x0D15 + i) for i in range(1, 30)}
+            sc.t2i = {v: k for k, v in sc.id2t.items()}
+            sc.eq = {v: [k] for k, v in sc.id2t.items()}
+            sc.max_tok_len = 1
+            sc._load_prior_sig()
+            sc._load_bias_cache()
+            word = "".join(sc.id2t[i] for i in range(1, 10))
+            raw = [{"slides": [{"index": 0, "group": 0, "isChorus": True, "mlText": word, "mlLines": [word]}]}]
+            n1 = sc.set_songs(raw)
+            self.assertEqual(n1, 1)
+            self.assertEqual(sc.last_load_stats["biasCacheHits"], 0)
+            self.assertTrue(os.path.isfile(cache_p))
+            # Second instance hits disk cache with zero AR(1) / bias recomputation
+            sc2 = worship_ctc.WorshipCtcScorer(bias_cache_path=cache_p)
+            sc2.sess = object()
+            sc2.id2t, sc2.t2i, sc2.eq, sc2.max_tok_len = sc.id2t, sc.t2i, sc.eq, 1
+            sc2._load_prior_sig()
+            sc2._load_bias_cache()
+            n2 = sc2.set_songs(raw)
+            self.assertEqual(n2, 1)
+            self.assertEqual(sc2.last_load_stats["biasCacheHits"], 1)
+            self.assertEqual(len(sc2.syn_em), 0)
+            # Partial cache hit (1 cached + 1 new) must keep fg_idx aligned with final _batch!
+            word2 = "".join(sc.id2t[i] for i in range(10, 19))
+            raw2 = [
+                {"slides": [{"index": 0, "group": 0, "isChorus": True, "mlText": word, "mlLines": [word]}]},
+                {"slides": [{"index": 0, "group": 0, "isChorus": True, "mlText": word2, "mlLines": [word2]}]},
+            ]
+            n3 = sc2.set_songs(raw2)
+            self.assertEqual(n3, 2)
+            self.assertEqual(sc2.last_load_stats["biasCacheHits"], 1)
+            self.assertEqual(sc2.songs[0]["fg_idx"], 0)
+            self.assertEqual(sc2.songs[1]["fg_idx"], 2)
+        buf = vocal_iso.RollingWorshipBuffer(window_sec=11.5, hop_sec=4.0, sr=16000)
+        self.assertEqual(buf.set_hop_sec(6.0), 6.0)
+        self.assertEqual(buf.set_hop_sec(99.0), 8.0)
+        self.assertEqual(buf.set_hop_sec(0.5), 2.0)
+
+
 if __name__ == "__main__":
     unittest.main()

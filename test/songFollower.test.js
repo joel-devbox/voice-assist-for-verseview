@@ -761,3 +761,154 @@ test('detectChorusGroups: verse-first Slide 1 Chorus (#545/#1943), explicit labe
   const strophic = ['1 Krushil kandu', '2 Stanza two', '3 Stanza three', 'Pakaram enthu nalkum'];
   assert.equal(detectChorusGroups(strophic).size, 0);
 });
+
+
+test('SongFollower learnedRepeat2x: holds on Pass 1 tail and preempts cleanly on Pass 2 tail', () => {
+  const f = new SongFollower([SONG_A], { twoLines: false });
+  // Lock on slide 0 (Chorus)
+  f.observe('yeshuve ninte snehathal njan jeevikkum ennennum', 1.0);
+  // Preempt to slide 1 on tail of slide 0
+  const p1 = f.observe('halleluyya paadidum sthothram sthothram', 4.0);
+  assert.equal(p1.reason, 'preempt');
+  assert.equal(p1.slide, 1);
+  // Congregation repeats slide 0 (Pass 2) -> preempt correction learns 2x repeat cadence!
+  f.observe('yeshuve ninte snehathal njan jeevikkum ennennum halleluyya paadidum', 8.0);
+  assert.equal(f.learnedRepeat2x, true);
+  assert.equal(f.cur.slide, 0);
+  // Move to slide 1 (Stanza 1)
+  f.observe('karthaave nee ente rakshakan marubhoomiyil ente thanal kaividaathe nadathunnavan', 14.0);
+  assert.equal(f.cur.slide, 1);
+  // On Pass 1 tail of slide 1, learnedRepeat2x holds instead of flipping early!
+  const hold = f.observe('ente balam ente kotta', 17.0);
+  assert.equal(hold.reason, 'repeat 2x hold');
+  assert.equal(hold.switched, false);
+  assert.equal(f.cur.slide, 1);
+  // Congregation starts Pass 2 (head of slide 1), then reaches tail -> preempts to Chorus (slide 0)!
+  f.observe('karthaave nee ente rakshakan marubhoomiyil ente thanal', 21.0);
+  assert.equal(f.slidePassCount, 2);
+  const p2 = f.observe('ente balam ente kotta', 24.0);
+  assert.equal(p2.reason, 'preempt');
+  assert.equal(p2.switched, true);
+  assert.equal(p2.slide, 0);
+});
+
+test('SongFollower lost requires the SAME unscheduled background song to keep winning', () => {
+  const bg1 = song(301, 'BG One', 'alpha beta gamma delta epsilon zeta eta theta<slide>');
+  const bg2 = song(302, 'BG Two', 'kappa lambda mu nu xi omicron pi rho sigma<slide>');
+  const f = new SongFollower([SONG_A], { twoLines: false, background: [bg1, bg2] });
+  const aChorus = buildSongProfile(SONG_A, { twoLines: false }).slides[0].lines;
+  let t = 0;
+  for (const l of aChorus) f.observe([l, l], (t += 4));
+  assert.equal(f.cur && f.cur.song, 0);
+  // Alternate between two DIFFERENT background songs -> must NOT drop the lock
+  let lost = false;
+  for (let k = 0; k < 6; k++) {
+    const r = f.observe([k % 2 === 0 ? 'alpha beta gamma delta epsilon' : 'kappa lambda mu nu xi omicron'], (t += 6));
+    if (r.lost) lost = true;
+  }
+  assert.equal(lost, false);
+  assert.ok(f.cur && f.cur.song === 0);
+});
+
+test('SongFollower multi-engine observe does not let a noisy engine dilute a clean engine', () => {
+  const f = new SongFollower([SONG_A], { twoLines: false });
+  const clean = 'yeshuve ninte snehathal njan jeevikkum ennennum halleluyya';
+  const noisy = 'zzqxx mmvkk ppwwrr bbgghh jjttdd kkffll ssccnn vvbbmm';
+  const r = f.observe([clean, noisy], 4.0);
+  assert.equal(r.switched, true);
+  assert.equal(r.song, 0);
+  assert.equal(r.slide, 0);
+  assert.ok(r.confidence >= 0.40, `Expected un-diluted confidence >= 0.40, got ${r.confidence}`);
+});
+
+test('SongCtcTracker locks on sustained UV z-score peak, follows Pallavi/stanza progression without pre-chorus dip, rejects prayer, and exits on vamp', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const songs = [
+    {
+      songId: 100,
+      itemId: 'i1',
+      title: 'Song One',
+      slides: [
+        { index: 0, group: 0, isChorus: false },
+        { index: 1, group: 1, isChorus: true },
+        { index: 2, group: 2, isChorus: false },
+        { index: 3, group: 2, isChorus: false },
+        { index: 4, group: 3, isChorus: false },
+      ],
+    },
+    {
+      songId: 200,
+      itemId: 'i2',
+      title: 'Song Two',
+      slides: [
+        { index: 0, group: 0, isChorus: true },
+        { index: 1, group: 1, isChorus: false },
+      ],
+    },
+  ];
+  const makeScores = (song, slide, uvVal = 1.0, bpVal = 0.0, bias = 0.0) => {
+    const out = [];
+    songs.forEach((p, si) => {
+      p.slides.forEach((sl) => {
+        out.push({
+          song: si,
+          slide: sl.index,
+          uv: si === song && sl.index === slide ? uvVal : 0.0,
+          bp: si === song && sl.index === slide ? bpVal : 0.0,
+          bias,
+        });
+      });
+    });
+    return out;
+  };
+  const tr = new SongCtcTracker(songs);
+  // Dense spoken prayer on either uvBlank OR bpBlank must never lock even with a huge score
+  assert.equal(tr.observe(makeScores(0, 1, 1.5, 1.5), { uvBlank: 0.68, bpBlank: 0.65, usedUvr: true }, 4).switched, false);
+  assert.equal(tr.observe(makeScores(0, 1, 1.5, 1.5), { uvBlank: 0.93, bpBlank: 0.59, usedUvr: true }, 8).switched, false);
+  // Spoken sermon (uvBlank ~= bpBlank <= 0.85, raw < 2.35) must never lock even with high z-score
+  assert.equal(tr.observe(makeScores(0, 1, 1.8, 1.8), { uvBlank: 0.80, bpBlank: 0.80, usedUvr: true }, 10).switched, false);
+  assert.equal(tr.observe(makeScores(0, 1, 1.8, 1.8), { uvBlank: 0.80, bpBlank: 0.80, usedUvr: true }, 11).switched, false);
+  // Unscheduled song noise (z high, but raw < lockRawMin 1.35) must never lock
+  assert.equal(tr.observe(makeScores(0, 1, 1.1, 0.4), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 11.5).switched, false);
+  assert.equal(tr.observe(makeScores(0, 1, 1.1, 0.4), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 11.8).switched, false);
+  assert.equal(tr.cur, null);
+  // 2 consecutive singing hops lock cleanly onto Song One slide 1 (Chorus, group 1)
+  assert.equal(tr.observe(makeScores(0, 1, 1.6, 0.2), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 12).switched, false);
+  const lk = tr.observe(makeScores(0, 1, 1.6, 0.2), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 16);
+  assert.equal(lk.switched, true);
+  assert.equal(lk.song, 0);
+  assert.equal(lk.slide, 1);
+  // Calibrated confidence is monotonic in raw score-minus-bias
+  assert.ok(lk.confidence >= 0.76 && lk.confidence <= 0.88, `Expected calibrated confidence 0.76..0.88 for raw=1.6, got ${lk.confidence}`);
+  // After locking on Chorus (group 1) in a pre-chorus song (#2364 layout), stanza 2 (slide 2, group 2)
+  // must beat pre-chorus slide 0 (group 0) when acoustic evidence favors slide 2.
+  const makePair = (hi, lo) => songs.flatMap((p, si) => p.slides.map((sl) => ({
+    song: si,
+    slide: sl.index,
+    uv: si === 0 && sl.index === hi ? 1.6 : (si === 0 && sl.index === lo ? 0.55 : 0.0),
+    bp: si === 0 && sl.index === hi ? 1.6 : (si === 0 && sl.index === lo ? 0.55 : 0.0),
+    bias: 0.0,
+  })));
+  const s2a = tr.observe(makePair(2, 0), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 24);
+  assert.equal(s2a.slide, 2);
+  const s2b = tr.observe(makeScores(0, 3, 1.6, 0.2), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 32);
+  assert.equal(s2b.slide, 3);
+  const pal = tr.observe(makeScores(0, 1, 1.6, 0.2), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 40);
+  assert.equal(pal.slide, 1);
+  // Operator override reanchor updates state immediately
+  assert.equal(tr.reanchor(0, 4, 44), true);
+  assert.equal(tr.cur.slide, 4);
+  // Extended vamp/silence exits cleanly after exitAfterSec (28 s)
+  const flat = makeScores(0, 1, 0.05, 0.02);
+  assert.equal(tr.observe(flat, { uvBlank: 0.97, bpBlank: 0.82, usedUvr: true }, 60).lost || false, false);
+  const ex = tr.observe(flat, { uvBlank: 0.97, bpBlank: 0.82, usedUvr: true }, 76);
+  assert.equal(ex.lost, true);
+  assert.equal(tr.cur, null);
+  // High-reverb singing (#2813 profile: uvBlank 0.96, bpBlank 0.88) and clean solo bandpass peak lock Song Two
+  tr.observe(makeScores(1, 1, 0.05, 1.8), { uvBlank: 0.96, bpBlank: 0.88, usedUvr: true }, 80);
+  const lk2 = tr.observe(makeScores(1, 1, 0.05, 1.8), { uvBlank: 0.96, bpBlank: 0.88, usedUvr: true }, 84);
+  assert.equal(lk2.switched, true);
+  assert.equal(lk2.song, 1);
+  assert.equal(lk2.slide, 1);
+  assert.ok(lk2.confidence >= 0.80, `Expected high calibrated confidence for raw=1.8, got ${lk2.confidence}`);
+});

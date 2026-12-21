@@ -63,7 +63,11 @@ const recordVvConn = (conn) => {
 const songSession = new SongSession({ client: vvClient });
 asrManager.songSession = songSession;
 songSession.on('song', broadcastSse);
-songSession.on('state', (status) => broadcastSse({ type: 'worship', worship: status }));
+songSession.on('state', (status) => {
+  const active = Boolean(status && status.active);
+  asrManager.setWorshipMode(active, active && typeof songSession.ctcSongs === 'function' ? songSession.ctcSongs() : null);
+  broadcastSse({ type: 'worship', worship: status });
+});
 
 asrManager.on('hotkey', (msg) => {
   if (!msg || msg.action !== 'panic_pause') return;
@@ -216,7 +220,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && urlPath === '/api/models/install') {
-      const kind = parsedPostBody.kind === 'english' ? 'english' : 'malayalam';
+      const reqKind = parsedPostBody.kind;
+      const kind = reqKind === 'english' ? 'english' : reqKind === 'vocal' ? 'vocal' : 'malayalam';
       if (asrManager.running) return sendJson(res, 409, { ok: false, error: 'Stop listening before installing models.' });
       modelInstaller.start(kind);
       return sendJson(res, 200, { ok: true, modelInstall: modelInstaller.status() });
@@ -288,7 +293,7 @@ const server = http.createServer(async (req, res) => {
         pinHint: auth.pin || '',
         asrInstalled: asrManager.isInstalled(),
         sessionToken: SESSION_TOKEN,
-        appVersion: PKG.version || '1.0.0-rc.9',
+        appVersion: PKG.version || '1.0.0-rc.10',
         parser: st.parser || 'v2',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
         secondaryBible: bibleStore.secondaryVersionName || null,
@@ -315,7 +320,7 @@ const server = http.createServer(async (req, res) => {
       }
       const st = asrManager.getStatus();
       const out = exportLogsZip({
-        appVersion: PKG.version || '1.0.0-rc.9',
+        appVersion: PKG.version || '1.0.0-rc.10',
         parser: st.parser || 'v2',
         model: st.model || '',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
@@ -355,7 +360,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && urlPath === '/api/worship') {
-      return sendJson(res, 200, { ok: true, enabled: worshipEnabled, worship: songSession.status() });
+      return sendJson(res, 200, { ok: true, enabled: worshipEnabled, vocalInstalled: asrManager.isVocalInstalled(), worship: songSession.status() });
     }
 
     if (req.method === 'POST' && urlPath.startsWith('/api/worship/') && !worshipEnabled) {

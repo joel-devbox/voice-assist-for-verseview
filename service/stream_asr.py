@@ -2041,7 +2041,7 @@ def _run_ml_standby_daemon(ml_recognizer, max_utt_sec=5.0):
                 worker_thread.join(timeout=3.0)
             stop_evt.clear()
             _dev, _stype = cmd.get("device", "default"), cmd.get("sourceType", "mic")
-            _src = _open_source_main_thread(_dev, _stype)
+            _src = _open_source_main_thread(_dev, _stype, realtime=bool(cmd.get("realtime")))
             if _src is None:
                 continue
             worker_thread = threading.Thread(
@@ -2475,13 +2475,59 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
     })
 
     stop_evt = threading.Event()
+    worship_evt = threading.Event()
+    vocal_sep_ref = [None]
+    vocal_sep_lock = threading.Lock()
+    worship_wh_ref = [None]
+    worship_wh_lock = threading.Lock()
+    worship_ctc_ref = [None]
+    worship_ctc_lock = threading.Lock()
+    worship_songs_ref = [[]]
     worker_thread = None
 
-    def _open_source_main_thread(device, source_type):
+    def _ensure_vocal_sep():
+        try:
+            import vocal_iso
+        except Exception:
+            return None
+        with vocal_sep_lock:
+            if vocal_sep_ref[0] is None and vocal_iso.is_vocal_model_installed():
+                t_u0 = time.perf_counter()
+                vocal_sep_ref[0] = vocal_iso.build_vocal_separator(threads=4)
+                if vocal_sep_ref[0] is not None:
+                    sys.stderr.write(f"[vocal-iso] loaded UVR-9703 in {(time.perf_counter()-t_u0)*1000.0:.0f}ms (threads=4)\n")
+            return vocal_sep_ref[0]
+
+    def _ensure_worship_ctc():
+        try:
+            import worship_ctc
+        except Exception:
+            return None
+        with worship_ctc_lock:
+            if worship_ctc_ref[0] is None:
+                sc = worship_ctc.WorshipCtcScorer(threads=4)
+                if sc.load():
+                    worship_ctc_ref[0] = sc
+            sc = worship_ctc_ref[0]
+            if sc is not None and worship_songs_ref[0]:
+                sc.set_songs(worship_songs_ref[0])
+            return sc
+
+    def _ensure_worship_whisper():
+        try:
+            import vocal_iso
+        except Exception:
+            return None
+        with worship_wh_lock:
+            if worship_wh_ref[0] is None and vocal_iso.is_worship_whisper_installed():
+                worship_wh_ref[0] = vocal_iso.build_worship_whisper(threads=4)
+            return worship_wh_ref[0]
+
+    def _open_source_main_thread(device, source_type, realtime=False):
         """Open the capture device on the calling (main) thread: on Windows the microphone stream cannot be
         started from a worker thread (PortAudio WDM-KS/WASAPI error -9999), while the worker can read it fine."""
         try:
-            s = create_audio_source(source_type or "mic", device or "default")
+            s = create_audio_source(source_type or "mic", device or "default", realtime=bool(realtime))
             s.open()
             return s
         except Exception as exc:
@@ -2513,6 +2559,156 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                     q_wait = max(0.0, time.perf_counter() - t_enq)
                     ep_wait = max(0.0, t_aud - t_sp_end)
                     audio_dur = len(audio_np) / float(SAMPLE_RATE)
+                    if ep_reason == "worship_roll_8s":
+                        import vocal_iso
+                        ctc = worship_ctc_ref[0]
+                        if ctc is None and worship_songs_ref[0]:
+                            ctc = _ensure_worship_ctc()
+                        if ctc is not None and ctc.has_songs():
+                            t0_w = time.perf_counter()
+                            iso_sec = 0.0
+                            used_uvr = False
+                            uv_wav = None
+                            lp_bp_pre = None
+                            want_uvr = len(audio_np) >= int(10.5 * SAMPLE_RATE)
+                            sep = _ensure_vocal_sep() if want_uvr else vocal_sep_ref[0]
+                            if sep is not None and want_uvr:
+                                # Run bandpass + CTC logprobs alongside UVR separation (separate C++ sessions;
+                                # cuts ~194 ms on 20t and ~597 ms on 8-thread laptops).
+                                fut_uv = pool.submit(vocal_iso.isolate_vocals, sep, audio_np, SAMPLE_RATE)
+                                bp_wav = vocal_iso.clean_worship_audio(audio_np, sr=SAMPLE_RATE)
+                                try:
+                                    lp_bp_pre = ctc.infer_logprobs(bp_wav)
+                                except Exception as exc:
+                                    sys.stderr.write(f"[worship-ctc] BP pre-infer error: {exc}\n")
+                                try:
+                                    uv_wav, iso_sec = fut_uv.result()
+                                    used_uvr = True
+                                except Exception as exc:
+                                    sys.stderr.write(f"[worship-ctc] UVR error: {exc}\n")
+                            else:
+                                bp_wav = vocal_iso.clean_worship_audio(audio_np, sr=SAMPLE_RATE)
+                            res_c = ctc.score_dual_branch(
+                                uv_wav, bp_wav, used_uvr=used_uvr, lp_bp_precomputed=lp_bp_pre
+                            )
+                            decode_sec = time.perf_counter() - t0_w
+                            if used_uvr:
+                                st_h = ctc_hop_state
+                                st_h["ema"] = decode_sec if st_h["ema"] <= 0.0 else (0.6 * st_h["ema"] + 0.4 * decode_sec)
+                                cur_h = st_h["cur"]
+                                # Keep ~28% CPU headroom for Zipformer, VerseVIEW, and OS on weaker laptops (e.g. i5-10310U).
+                                if st_h["ema"] > 0.78 * cur_h:
+                                    st_h["fast_streak"] = 0
+                                    target_h = min(8.0, max(ctc_hop_base, round((st_h["ema"] / 0.72) * 2.0) / 2.0))
+                                    if target_h > cur_h:
+                                        st_h["cur"] = worship_ctc_buf.set_hop_sec(target_h)
+                                        sys.stderr.write(
+                                            f"[worship-ctc] adaptive hop_sec: {cur_h:.1f}s -> {st_h['cur']:.1f}s "
+                                            f"(ema={st_h['ema']:.2f}s)\n"
+                                        )
+                                elif st_h["ema"] < 0.55 * cur_h and cur_h > ctc_hop_base:
+                                    st_h["fast_streak"] += 1
+                                    if st_h["fast_streak"] >= 3:
+                                        st_h["fast_streak"] = 0
+                                        target_h = max(ctc_hop_base, cur_h - 0.5)
+                                        st_h["cur"] = worship_ctc_buf.set_hop_sec(target_h)
+                                        sys.stderr.write(
+                                            f"[worship-ctc] adaptive hop_sec: {cur_h:.1f}s -> {st_h['cur']:.1f}s "
+                                            f"(ema={st_h['ema']:.2f}s)\n"
+                                        )
+                                else:
+                                    st_h["fast_streak"] = 0
+                            if res_c is not None:
+                                txt_c = (res_c.get("text") or "").strip()
+                                ev_obj = {
+                                    "type": "final",
+                                    "text": txt_c,
+                                    "rawText": None,
+                                    "lang": "ml",
+                                    "route": "worship",
+                                    "tAudio": round(t_aud, 3),
+                                    "tWall": round(decode_sec, 4),
+                                    "tSpeechEnd": round(t_aud, 3),
+                                    "epReason": "worship_roll_ctc",
+                                    "epWaitSec": 0.0,
+                                    "queueWaitSec": round(q_wait, 4),
+                                    "decodeSec": round(decode_sec, 4),
+                                    "decodeEnSec": 0.0,
+                                    "decodeMlSec": round(float(res_c.get("elapsedSec") or 0.0), 4),
+                                    "audioDurSec": round(audio_dur, 3),
+                                    "totalSec": round(q_wait + decode_sec, 4),
+                                    "rtf": round(decode_sec / audio_dur, 4) if audio_dur > 0 else 0.0,
+                                    "rssMb": _get_process_rss_mb(),
+                                    "vocalIsolated": bool(res_c.get("usedUvr")),
+                                    "vocalIsoSec": round(float(iso_sec or 0.0), 4),
+                                    "audioHealth": health_snap,
+                                    "ctcScores": res_c["scores"],
+                                    "ctcMeta": {
+                                        "uvBlank": res_c["uvBlank"],
+                                        "bpBlank": res_c["bpBlank"],
+                                        "usedUvr": bool(res_c["usedUvr"]),
+                                        "hopSec": round(float(ctc_hop_state["cur"]), 2),
+                                    },
+                                }
+                                if txt_c:
+                                    ev_obj["altText"] = txt_c
+                                    ev_obj["altLang"] = "ml"
+                                emit(ev_obj)
+                                continue
+                        sep = _ensure_vocal_sep()
+                        t0_w = time.perf_counter()
+                        cleaned, iso_sec, used_uvr = vocal_iso.preprocess_worship_audio(audio_np, sep=sep, sr=SAMPLE_RATE)
+                        fut_ml = pool.submit(decode_ml_utterance, ml_recognizer, cleaned)
+                        fut_sv = pool.submit(decode_sravaani_utterance, sv_recognizer, cleaned) if sv_recognizer is not None else None
+                        ml_t, d_ml = "", 0.0
+                        sv_t, d_sv = "", 0.0
+                        try:
+                            ml_t, d_ml = fut_ml.result()
+                        except Exception as exc:
+                            sys.stderr.write(f"[worship] Malayalam decode error: {exc}\n")
+                        if fut_sv is not None:
+                            try:
+                                sv_t, d_sv = fut_sv.result()
+                            except Exception as exc:
+                                sys.stderr.write(f"[worship] SraVaani decode error: {exc}\n")
+                        decode_sec = time.perf_counter() - t0_w
+                        ml_t = (ml_t or "").strip()
+                        sv_t = (sv_t or "").strip()
+                        final_txt = ml_t or sv_t
+                        if not final_txt:
+                            continue
+                        ev_obj = {
+                            "type": "final",
+                            "text": final_txt,
+                            "rawText": None,
+                            "lang": "ml",
+                            "route": "worship",
+                            "tAudio": round(t_aud, 3),
+                            "tWall": round(decode_sec, 4),
+                            "tSpeechEnd": round(t_aud, 3),
+                            "epReason": "worship_roll_8s",
+                            "epWaitSec": 0.0,
+                            "queueWaitSec": round(q_wait, 4),
+                            "decodeSec": round(decode_sec, 4),
+                            "decodeEnSec": 0.0,
+                            "decodeMlSec": round(float(d_ml or 0.0), 4),
+                            "audioDurSec": round(audio_dur, 3),
+                            "totalSec": round(q_wait + decode_sec, 4),
+                            "rtf": round(decode_sec / audio_dur, 4) if audio_dur > 0 else 0.0,
+                            "rssMb": _get_process_rss_mb(),
+                            "vocalIsolated": bool(used_uvr),
+                            "vocalIsoSec": round(float(iso_sec or 0.0), 4),
+                            "audioHealth": health_snap,
+                        }
+                        if ml_t:
+                            ev_obj["altText"] = ml_t
+                            ev_obj["altLang"] = "ml"
+                        if sv_t:
+                            ev_obj["altText2"] = sv_t
+                            ev_obj["altLang2"] = "ml"
+                            ev_obj["decodeSvSec"] = round(float(d_sv or 0.0), 4)
+                        emit(ev_obj)
+                        continue
                     res = ml_service_decode_utterance(
                         audio_np, p1_text,
                         lambda a, t: refine_utterance(en_refiner, a, t) if en_refiner else (t, 0.0),
@@ -2565,6 +2761,78 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
 
         decode_worker = threading.Thread(target=_decode_worker, daemon=True)
         decode_worker.start()
+
+        # Non-blocking async Deep Worship lane (whisper-small-ml): keeps only the freshest 8 s window
+        # so the fast 0.7 s IndicConformer+SraVaani lane is never delayed.
+        wh_slot = [None]
+        wh_lock = threading.Lock()
+        wh_wake = threading.Event()
+        wh_stop = threading.Event()
+
+        def _worship_whisper_worker():
+            import vocal_iso
+            while not wh_stop.is_set():
+                wh_wake.wait(timeout=0.5)
+                wh_wake.clear()
+                if wh_stop.is_set():
+                    break
+                with wh_lock:
+                    job = wh_slot[0]
+                    wh_slot[0] = None
+                if job is None or not worship_evt.is_set():
+                    continue
+                rec_w = _ensure_worship_whisper()
+                if rec_w is None:
+                    continue
+                w_np, t_aud_w, h_snap = job
+                try:
+                    w_txt, d_w = vocal_iso.decode_worship_whisper(rec_w, w_np, sr=SAMPLE_RATE, max_tokens_per_second="12")
+                    w_txt = (w_txt or "").strip()
+                    if not w_txt or not worship_evt.is_set():
+                        continue
+                    w_dur = len(w_np) / float(SAMPLE_RATE)
+                    emit({
+                        "type": "final",
+                        "text": w_txt,
+                        "rawText": None,
+                        "lang": "ml",
+                        "altText": w_txt,
+                        "altLang": "ml",
+                        "route": "worship",
+                        "tAudio": round(t_aud_w, 3),
+                        "tWall": round(d_w, 4),
+                        "tSpeechEnd": round(t_aud_w, 3),
+                        "epReason": "worship_whisper",
+                        "epWaitSec": 0.0,
+                        "queueWaitSec": 0.0,
+                        "decodeSec": round(d_w, 4),
+                        "decodeEnSec": 0.0,
+                        "decodeMlSec": round(d_w, 4),
+                        "audioDurSec": round(w_dur, 3),
+                        "totalSec": round(d_w, 4),
+                        "rtf": round(d_w / w_dur, 4) if w_dur > 0 else 0.0,
+                        "rssMb": _get_process_rss_mb(),
+                        "vocalIsolated": True,
+                        "vocalIsoSec": 0.0,
+                        "audioHealth": h_snap,
+                    })
+                except Exception as exc:
+                    sys.stderr.write(f"[worship-whisper] decode error: {exc}\n")
+
+        wh_worker = threading.Thread(target=_worship_whisper_worker, daemon=True)
+        wh_worker.start()
+        import vocal_iso
+        ctc_hop_base = 4.0
+        try:
+            env_hop = float(os.environ.get("VV_WORSHIP_HOP_SEC", "4.0"))
+            if 2.0 <= env_hop <= 8.0:
+                ctc_hop_base = env_hop
+        except Exception:
+            ctc_hop_base = 4.0
+        ctc_hop_state = {"cur": ctc_hop_base, "ema": 0.0, "fast_streak": 0}
+        worship_buf = vocal_iso.RollingWorshipBuffer(window_sec=8.0, hop_sec=3.0, sr=SAMPLE_RATE)
+        worship_ctc_buf = vocal_iso.RollingWorshipBuffer(window_sec=11.5, hop_sec=ctc_hop_base, sr=SAMPLE_RATE)
+        prev_worship = False
         utt_frames = []
         last_text = ""
         last_text_change_t = 0.0
@@ -2592,6 +2860,37 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                 p1_chunk = gain.process(chunk)
                 rms = float(np.sqrt(np.mean(p1_chunk * p1_chunk))) if len(p1_chunk) else 0.0
                 emit({"type": "level", "rms": round(rms, 4), "audioHealth": gain.health(t_audio)})
+
+                is_worship = worship_evt.is_set()
+                if is_worship != prev_worship:
+                    prev_worship = is_worship
+                    worship_buf.reset()
+                    worship_ctc_buf.set_hop_sec(ctc_hop_base)
+                    worship_ctc_buf.reset()
+                    ctc_hop_state["cur"] = ctc_hop_base
+                    ctc_hop_state["ema"] = 0.0
+                    ctc_hop_state["fast_streak"] = 0
+                    p1_recognizer.reset(stream)
+                    utt_frames = []
+                    last_text = ""
+                    last_text_change_t = t_audio
+                    t_speech_end = 0.0
+                    in_speech = False
+                    next_has_overlap = False
+                if is_worship:
+                    # Prefer closed-set 11.5 s / 4.0 s CTC rolling buffer when scheduled Malayalam songs are loaded
+                    ctc_ready = bool(worship_songs_ref[0]) and (worship_ctc_ref[0] is None or worship_ctc_ref[0].has_songs())
+                    win_np = worship_ctc_buf.push(chunk) if ctc_ready else worship_buf.push(chunk)
+                    if win_np is not None and float(np.max(np.abs(win_np))) >= 0.002:
+                        h_snap = gain.health(t_audio)
+                        # Avoid queue buildup if CPU is slow: keep only the freshest window
+                        if work_q.qsize() < 2:
+                            work_q.put((win_np, "", t_audio, t_audio, "worship_roll_8s", time.perf_counter(), h_snap, False))
+                        if not ctc_ready and (worship_wh_ref[0] is not None or vocal_iso.is_worship_whisper_installed()):
+                            with wh_lock:
+                                wh_slot[0] = (win_np, t_audio, h_snap)
+                            wh_wake.set()
+                    continue
 
                 stream.accept_waveform(SAMPLE_RATE, p1_chunk)
                 while p1_recognizer.is_ready(stream):
@@ -2656,8 +2955,11 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
         except Exception as exc:
             emit({"type": "error", "error": str(exc)})
         finally:
+            wh_stop.set()
+            wh_wake.set()
             work_q.put(None)
             decode_worker.join(timeout=10.0)
+            wh_worker.join(timeout=2.0)
             pool.shutdown(wait=False)
             if src is not None:
                 try:
@@ -2682,7 +2984,7 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                 worker_thread.join(timeout=3.0)
             stop_evt.clear()
             _dev, _stype = cmd.get("device", "default"), cmd.get("sourceType", "mic")
-            _src = _open_source_main_thread(_dev, _stype)
+            _src = _open_source_main_thread(_dev, _stype, realtime=bool(cmd.get("realtime")))
             if _src is None:
                 continue
             worker_thread = threading.Thread(
@@ -2691,6 +2993,24 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                 daemon=True,
             )
             worker_thread.start()
+        elif action == "worship":
+            if cmd.get("active"):
+                if isinstance(cmd.get("songs"), list):
+                    worship_songs_ref[0] = cmd.get("songs")
+                worship_evt.set()
+                threading.Thread(target=_ensure_vocal_sep, daemon=True).start()
+                if worship_songs_ref[0]:
+                    threading.Thread(target=_ensure_worship_ctc, daemon=True).start()
+                else:
+                    threading.Thread(target=_ensure_worship_whisper, daemon=True).start()
+            else:
+                worship_evt.clear()
+                worship_songs_ref[0] = []
+        elif action == "worship_songs":
+            if isinstance(cmd.get("songs"), list):
+                worship_songs_ref[0] = cmd.get("songs")
+                if worship_evt.is_set() and worship_songs_ref[0]:
+                    threading.Thread(target=_ensure_worship_ctc, daemon=True).start()
         elif action == "stop":
             stop_evt.set()
             if worker_thread and worker_thread.is_alive():

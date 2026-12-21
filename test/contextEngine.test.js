@@ -2596,3 +2596,43 @@ test('Bundle A: right-to-left 6s buffer with explicit-marker guard, and thirichu
   assert.equal(nounRet[0].ref.chapter, 8);
   assert.equal(nounRet[0].autoPresentAllowed, false);
 });
+
+
+test('Dec 20 fixes: 2-hit quote anchor locks unannounced chapter for adutha vaakyam, and short EN gibberish blocked in ml-service', () => {
+  const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', quoteMatcher: true, followReading: true });
+
+  // Short English gibberish (< 6 words) when Malayalam ASR is empty must NOT fire false Song of Solomon quote
+  const falseQ = ce.process({ type: 'final', text: "It's for a beautiful", tStart: 1, tEnd: 3 });
+  assert.equal(falseQ.length, 0);
+
+  // Two unannounced Malayalam quote hits in Psalm 96 within 60s -> promotes Psalm 96 anchor
+  const q1 = ce.process({
+    type: 'final',
+    text: 'ജാതികളുടെ ദേവന്മാരൊക്കെയും മിത്ഥ്യാമൂർത്തികളത്രേ യഹോവയോ ആകാശത്തെ ഉണ്ടാക്കിയിരിക്കുന്നു',
+    tStart: 10,
+    tEnd: 14,
+  });
+  assert.equal(q1.length, 1);
+  assert.equal(q1[0].ref.book, 'Psalm');
+  assert.equal(q1[0].ref.chapter, 96);
+  assert.equal(q1[0].ref.verse, 5);
+  assert.equal(ce.getState().bookNum, null, '1st whole-bible quote must not set anchor yet');
+
+  const q2 = ce.process({
+    type: 'final',
+    text: 'ആകാശം സന്തോഷിക്കയും ഭൂമി ആനന്ദിക്കയും സമുദ്രവും അതിന്റെ നിറവും മുഴങ്ങുകയും ചെയ്യട്ടെ',
+    tStart: 25,
+    tEnd: 30,
+  });
+  assert.equal(q2.length, 1);
+  assert.equal(q2[0].ref.chapter, 96);
+  assert.equal(q2[0].ref.verse, 11);
+  assert.equal(ce.getState().bookNum, 19, '2nd same-chapter quote sets Psalm 96 reading anchor');
+  assert.equal(ce.getState().chapter, 96);
+
+  // "അടുത്ത വാക്കി" (IndicConformer mishearing of "അടുത്ത വാക്യം") now advances to Psalm 96:12
+  const nextV = ce.process({ type: 'final', text: 'അടുത്ത വാക്കി നമുക്ക് ചേർന്ന് വായിക്കാം', tStart: 35, tEnd: 38 });
+  assert.equal(nextV.length, 1);
+  assert.equal(nextV[0].ref.chapter, 96);
+  assert.equal(nextV[0].ref.verse, 12);
+});

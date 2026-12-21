@@ -162,7 +162,7 @@ async function loadInitialConfig() {
     if (aboutMeta) {
       const sec = cfg.secondaryBible ? ` + ${cfg.secondaryBible}` : ' (Single version)';
       aboutMeta.innerHTML = `
-        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.9'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
+        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.10'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
         <div><strong>VerseVIEW Bibles:</strong> ${cfg.primaryBible || 'English (KJV)'}${sec}</div>
       `;
     }
@@ -394,6 +394,9 @@ function connectEventStream() {
     if (msg.type === 'song' || msg.type === 'worship') {
       if (window.worshipUi) window.worshipUi.onMessage(msg);
       return;
+    }
+    if ((msg.type === 'status' || msg.type === 'level') && window.worshipUi) {
+      window.worshipUi.onMessage(msg);
     }
 
     if (msg.type === 'panic_pause') {
@@ -652,6 +655,7 @@ function addDetectedMatches(matches) {
   if (
     $('autoPresentToggle').checked &&
     top.eventType === 'confirmed' &&
+    top.autoPresentAllowed !== false &&
     top.matchType !== 'quoted_whole_bible' &&
     top.cardType !== 'quoted' && // a verse recognised as being read aloud is only ever a suggestion
     (top.confidence || 0) >= 0.8

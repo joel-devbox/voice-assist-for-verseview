@@ -92,7 +92,11 @@
         "skippedLowPriority": { "type": "boolean" },
         "skipReason": { "type": ["string", "null"] },
         "overflow": { "type": "boolean" },
-        "audioHealth": { "type": ["object", "null"] }
+        "vocalIsolated": { "type": "boolean" },
+        "vocalIsoSec": { "type": "number" },
+        "audioHealth": { "type": ["object", "null"] },
+        "ctcScores": { "type": ["array", "null"] },
+        "ctcMeta": { "type": ["object", "null"] }
       }
     },
     {

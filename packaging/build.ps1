@@ -65,10 +65,10 @@ foreach ($d in @("lib", "public", "schemas")) {
     Copy-Item -Recurse -Force (Join-Path $RepoRoot $d) (Join-Path $StagingDir $d)
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $StagingDir "service"), (Join-Path $StagingDir "scripts"), (Join-Path $StagingDir "docs") | Out-Null
-foreach ($sf in @("stream_asr.py", "audio_sources.py", "malayalam_asr.py", "requirements.txt")) {
+foreach ($sf in @("stream_asr.py", "audio_sources.py", "malayalam_asr.py", "vocal_iso.py", "worship_ctc.py", "worship_ctc_prior.json", "requirements.txt")) {
     Copy-Item (Join-Path $RepoRoot "service\$sf") (Join-Path $StagingDir "service\$sf") -Force
 }
-foreach ($sc in @("download-models.js", "download-malayalam-model.js")) {
+foreach ($sc in @("download-models.js", "download-malayalam-model.js", "download-vocal-model.js")) {
     Copy-Item (Join-Path $RepoRoot "scripts\$sc") (Join-Path $StagingDir "scripts\$sc") -Force
 }
 Copy-Item (Join-Path $RepoRoot "docs\data-sources.md") (Join-Path $StagingDir "docs\data-sources.md") -Force
@@ -149,7 +149,7 @@ Write-Host "[OK] Bundled embedded Python 3.12.10 + hash-checked wheels" -Foregro
 & (Join-Path $pyDest "python.exe") -c "import sherpa_onnx, numpy, sounddevice, pyaudiowpatch; print('[OK] Bundled Python imports verified:', sherpa_onnx.__version__, numpy.__version__)"
 if ($LASTEXITCODE -ne 0) { throw "Bundled runtime smoke-test failed!" }
 # The service modules (including the Malayalam decoder) must import with the bundled Python.
-& (Join-Path $pyDest "python.exe") -c "import sys; sys.path.insert(0, r'$StagingDir\service'); import audio_sources, malayalam_asr; print('[OK] Staged service modules import')"
+& (Join-Path $pyDest "python.exe") -c "import sys; sys.path.insert(0, r'$StagingDir\service'); import audio_sources, malayalam_asr, vocal_iso, worship_ctc; print('[OK] Staged service modules import')"
 if ($LASTEXITCODE -ne 0) { throw "Staged service modules do not import with the bundled Python!" }
 # Every file the staged app requires must exist in the staged tree (catches a forgotten file in the list above).
 & (Join-Path $nodeDest "node.exe") -e "const {execFileSync}=require('node:child_process'); process.chdir(process.argv[1]); for (const f of ['server.js','scripts/download-models.js','scripts/download-malayalam-model.js']) execFileSync(process.execPath,['--check',f],{stdio:'inherit'}); for (const m of ['lib/songs/songSession.js','lib/modelInstaller.js','lib/refparse/malayalam.js']) require(require('node:path').join(process.argv[1], m)); console.log('[OK] Staged Node modules load');" $StagingDir
