@@ -144,22 +144,107 @@ def build_vocal_separator(model_dir=None, threads=2):
         return None
 
 
-def isolate_vocals(sep, samples_16k, sr=SAMPLE_RATE):
-    """Run UVR vocal separation on mono 16 kHz audio, returning cleaned mono 16 kHz vocals and elapsed seconds."""
-    t0 = time.perf_counter()
+def _raw_uvr_16k(sep, samples_16k, sr=SAMPLE_RATE):
+    """Run UVR separation once and return raw mono 16 kHz vocal stem (no post-filter/renorm)."""
     mono = np.asarray(samples_16k, dtype=np.float32)
     if mono.ndim == 2:
         mono = mono.mean(axis=0)
     up = _resample_linear(mono, sr, SEP_SAMPLE_RATE)
-    # UVR expects (2, N) float32; duplicate mono cleanly to stereo
     stereo = np.stack([up, up], axis=0).astype(np.float32)
     out = sep.process(SEP_SAMPLE_RATE, stereo)
     st0 = np.asarray(out.stems[0].data, dtype=np.float32)
     voc = st0.mean(axis=0) if st0.ndim == 2 else st0
-    voc_16k = _resample_fft(voc, out.sample_rate, sr)
+    return _resample_fft(voc, out.sample_rate, sr)
+
+
+def isolate_vocals(sep, samples_16k, sr=SAMPLE_RATE):
+    """Run UVR vocal separation on mono 16 kHz audio, returning cleaned mono 16 kHz vocals and elapsed seconds."""
+    t0 = time.perf_counter()
+    voc_16k = _raw_uvr_16k(sep, samples_16k, sr=sr)
     # Mild presence boost + light spectral cleanup after FFT-resampled UVR separation
     voc_16k = clean_worship_audio(voc_16k, sr=sr, lo=220.0, hi=4800.0, denoise_strength=0.25, boost_presence=True)
     return voc_16k, (time.perf_counter() - t0)
+
+
+class IncrementalUvrBuffer:
+    """1-chunk incremental overlap-add UVR stem cache for snappy Worship hops.
+
+    UVR_MDXNET_1_9703 runtime is quantized at ~5.9 s MDX chunks (~0.7 s for <=5.8 s vs ~1.5 s for
+    6-11.5 s on CPU). On each hop <= 4.5 s, this separates only the newest 5.0 s (+ 0.5 s reflect
+    right-pad = 5.5 s, 1 chunk) and Hann-crossfades over the previous tail so every frame older than
+    0.5 s is replaced with genuine two-sided MDX separation — 2x faster with zero extra lag.
+    """
+
+    def __init__(self, sr=SAMPLE_RATE, chunk_core_sec=5.0, rpad_sec=0.5, fade_sec=0.4, max_step_sec=4.5):
+        self.sr = int(sr)
+        self.core_n = int(round(chunk_core_sec * self.sr))
+        self.rpad_n = int(round(rpad_sec * self.sr))
+        self.fade_n = int(round(fade_sec * self.sr))
+        self.max_step_n = int(round(max_step_sec * self.sr))
+        self._raw_stem = None
+        self._last_t = None
+
+    def reset(self):
+        self._raw_stem = None
+        self._last_t = None
+
+    def last_raw_stem(self):
+        return self._raw_stem
+
+    def isolate(self, sep, win_16k, t_audio):
+        t0 = time.perf_counter()
+        x = np.asarray(win_16k, dtype=np.float32).reshape(-1)
+        n = len(x)
+        if n == 0:
+            return x, 0.0
+        new_n = int(round((float(t_audio) - self._last_t) * self.sr)) if self._last_t is not None else 0
+        can_inc = (
+            self._raw_stem is not None
+            and 0 < new_n <= self.max_step_n
+            and n > (self.core_n + self.rpad_n)
+            and (new_n + self.rpad_n + self.fade_n) <= self.core_n
+        )
+        if not can_inc:
+            voc_raw = _raw_uvr_16k(sep, x, sr=self.sr)
+            if len(voc_raw) != n:
+                voc_raw = voc_raw[:n] if len(voc_raw) > n else np.pad(voc_raw, (0, n - len(voc_raw)))
+            self._raw_stem = voc_raw
+            self._last_t = float(t_audio)
+        else:
+            core = x[-self.core_n:]
+            padded = np.pad(core, (0, self.rpad_n), mode="reflect")
+            vc = _raw_uvr_16k(sep, padded, sr=self.sr)
+            vc = vc[:self.core_n] if len(vc) >= self.core_n else np.pad(vc, (0, self.core_n - len(vc)))
+            # Shift cached stem left by new_n and align length to n
+            prev = self._raw_stem
+            if len(prev) >= n:
+                shifted = np.empty(n, dtype=np.float32)
+                keep = max(0, n - new_n)
+                shifted[:keep] = prev[len(prev) - n + new_n:len(prev) - n + new_n + keep]
+                shifted[keep:] = 0.0
+            else:
+                pad_left = max(0, n - new_n - len(prev))
+                shifted = np.zeros(n, dtype=np.float32)
+                take = min(len(prev), n - new_n)
+                shifted[pad_left:pad_left + take] = prev[-take:]
+            # Overwrite the newest (new_n + rpad_n) samples so the prior reflect tail gets true two-sided MDX,
+            # crossfading smoothly across the fade_n samples immediately preceding it.
+            repl_len = min(self.core_n, new_n + self.rpad_n + self.fade_n)
+            dest0 = n - repl_len
+            sub_new = vc[-repl_len:]
+            fn = min(self.fade_n, repl_len)
+            if fn > 0 and dest0 >= 0:
+                tt = np.linspace(0.0, 1.0, fn, dtype=np.float32)
+                w = 0.5 - 0.5 * np.cos(np.pi * tt)
+                shifted[dest0:dest0 + fn] = shifted[dest0:dest0 + fn] * (1.0 - w) + sub_new[:fn] * w
+                if repl_len > fn:
+                    shifted[dest0 + fn:n] = sub_new[fn:]
+            else:
+                shifted[dest0:n] = sub_new
+            self._raw_stem = shifted
+            self._last_t = float(t_audio)
+        voc_16k = clean_worship_audio(self._raw_stem, sr=self.sr, lo=220.0, hi=4800.0, denoise_strength=0.25, boost_presence=True)
+        return voc_16k, (time.perf_counter() - t0)
 
 
 def build_worship_whisper(model_dir=None, threads=4):
@@ -232,7 +317,7 @@ class RollingWorshipBuffer:
         self._buf = np.zeros(0, dtype=np.float32)
         self._since_emit = 0
 
-    def set_hop_sec(self, hop_sec, min_sec=2.0, max_sec=8.0):
+    def set_hop_sec(self, hop_sec, min_sec=1.5, max_sec=8.0):
         clamped = max(float(min_sec), min(float(max_sec), float(hop_sec)))
         self.hop_samples = max(self.sr // 2, int(round(clamped * self.sr)))
         return self.hop_samples / float(self.sr)

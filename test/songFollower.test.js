@@ -912,3 +912,229 @@ test('SongCtcTracker locks on sustained UV z-score peak, follows Pallavi/stanza 
   assert.equal(lk2.slide, 1);
   assert.ok(lk2.confidence >= 0.80, `Expected high calibrated confidence for raw=1.8, got ${lk2.confidence}`);
 });
+
+test('SongCtcTracker v5: time-scaled lockMinSec, asymmetric far-jump hysteresis, and capped off-slide baseline', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const songs = [
+    {
+      songId: 100,
+      itemId: 'i1',
+      title: 'Heavy Band Song',
+      slides: [
+        { index: 0, group: 0, isChorus: true },
+        { index: 1, group: 0, isChorus: true },
+        { index: 2, group: 1, isChorus: false },
+        { index: 3, group: 1, isChorus: false },
+        { index: 4, group: 2, isChorus: false },
+      ],
+    },
+    {
+      songId: 200,
+      itemId: 'i2',
+      title: 'Other Song',
+      slides: [
+        { index: 0, group: 0, isChorus: true },
+        { index: 1, group: 1, isChorus: false },
+        { index: 2, group: 2, isChorus: false },
+      ],
+    },
+  ];
+  const make = (scoresMap) => songs.flatMap((p, si) => p.slides.map((sl) => ({
+    song: si,
+    slide: sl.index,
+    uv: scoresMap[`${si}:${sl.index}`] ?? 0.0,
+    bp: scoresMap[`${si}:${sl.index}`] ?? 0.0,
+    bias: 0.0,
+  })));
+  const meta = { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true };
+  const tr = new SongCtcTracker(songs);
+
+  // At hop=2s, 2 hops (dt=2s < lockMinSec=4s) must NOT lock yet; 3rd hop at t=14s (elapsed=4s) locks cleanly.
+  assert.equal(tr.observe(make({ '0:0': 1.6 }), meta, 10).switched, false);
+  assert.equal(tr.observe(make({ '0:0': 1.6 }), meta, 12).switched, false);
+  const lk = tr.observe(make({ '0:0': 1.6 }), meta, 14);
+  assert.equal(lk.switched, true);
+  assert.equal(lk.slide, 0);
+
+  // Expected forward transition (0 -> 1) switches snappily on the first hop after minDwellSec (2s)
+  const nx = tr.observe(make({ '0:1': 1.5, '0:0': 0.2 }), meta, 16);
+  assert.equal(nx.switched, true);
+  assert.equal(nx.slide, 1);
+
+  // Unexpected jump (1 -> 4) with moderate margin is held for farConfirmSec (4s) then commits when sustained
+  // (raise farZBonus so the test exercises the sustained-time gate directly rather than the high-z shortcut)
+  const trFar = new SongCtcTracker(songs, { farZBonus: 2.5 });
+  trFar.observe(make({ '0:0': 1.6 }), meta, 10);
+  trFar.observe(make({ '0:0': 1.6 }), meta, 14);
+  const farJump = make({ '0:4': 1.7, '0:0': 0.0 });
+  const f1 = trFar.observe(farJump, meta, 18);
+  assert.equal(f1.switched, false, 'Unexpected far jump must wait for farConfirmSec');
+  assert.equal(f1.slide, 0);
+  assert.equal(trFar.observe(farJump, meta, 20).switched, false);
+  const f3 = trFar.observe(farJump, meta, 22);
+  assert.equal(f3.switched, true);
+  assert.equal(f3.slide, 4);
+  // Overwhelming far jump (4 -> 0) with default farZBonus bypasses farConfirmSec immediately
+  const bigJump = tr.observe(make({ '0:0': 1.8, '0:1': 0.0 }), meta, 20);
+  assert.equal(bigJump.switched, true);
+  assert.equal(bigJump.slide, 0);
+
+  // Off-slide baseline builds up for non-active slides and reduces persistent residual bias without suppressing active slide
+  const tr2 = new SongCtcTracker(songs);
+  tr2.observe(make({ '0:0': 1.6 }), meta, 0);
+  tr2.observe(make({ '0:0': 1.6 }), meta, 4);
+  assert.equal(tr2.cur.slide, 0);
+  // While locked on slide 0, slide 3 consistently has +0.35 residual bias (still < slide 0)
+  for (let i = 1; i <= 8; i++) {
+    tr2.observe(make({ '0:0': 1.4, '0:3': 0.35 }), meta, 4 + i * 2);
+  }
+  assert.equal(tr2.cur.slide, 0);
+  assert.equal(tr2.offHist.has('0:uv:0'), false, 'Active slide must never be added to its own off-slide baseline');
+  assert.ok((tr2.offHist.get('0:uv:3') || []).length >= 4, 'Inactive high-bias slide should accumulate off-slide history');
+});
+
+test('SongCtcTracker v6: dry-solo reading exit gate, evidence-gated visitedGroups, and dual-head tracking', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const songs = [
+    {
+      songId: 100,
+      itemId: 'i1',
+      title: 'Solo Song',
+      slides: [
+        { index: 0, group: 0, isChorus: true },
+        { index: 1, group: 0, isChorus: true },
+        { index: 2, group: 1, isChorus: false },
+        { index: 3, group: 2, isChorus: false },
+      ],
+    },
+    {
+      songId: 200,
+      itemId: 'i2',
+      title: 'Other Song',
+      slides: [
+        { index: 0, group: 0, isChorus: true },
+        { index: 1, group: 1, isChorus: false },
+        { index: 2, group: 2, isChorus: false },
+      ],
+    },
+  ];
+  const make = (scoresMap, trkMap = null) => songs.flatMap((p, si) => p.slides.map((sl) => ({
+    song: si,
+    slide: sl.index,
+    uv: scoresMap[`${si}:${sl.index}`] ?? 0.0,
+    bp: scoresMap[`${si}:${sl.index}`] ?? 0.0,
+    bias: 0.0,
+    ...(trkMap ? { trkUv: trkMap[`${si}:${sl.index}`] ?? 0.0, trkBp: trkMap[`${si}:${sl.index}`] ?? 0.0, trkBias: 0.0 } : {}),
+  })));
+
+  // 1. Dry solo singing (peak varDb=+16 dB) crashing to spoken reading (varDb=-22, dBlk=+0.17, bpBlank=0.79)
+  // must exit cleanly after 2 consecutive hops (#2364 -> Psalm 96).
+  const trSolo = new SongCtcTracker(songs);
+  trSolo.observe(make({ '0:0': 1.8 }), { uvBlank: 0.90, bpBlank: 0.89, usedUvr: true, varDb: 16.0 }, 0);
+  trSolo.observe(make({ '0:0': 1.8 }), { uvBlank: 0.90, bpBlank: 0.89, usedUvr: true, varDb: 16.5 }, 4);
+  assert.equal(trSolo.cur.slide, 0);
+  trSolo.observe(make({ '0:0': 1.8 }), { uvBlank: 0.90, bpBlank: 0.89, usedUvr: true, varDb: 17.0 }, 8);
+  const r1 = trSolo.observe(make({ '0:0': 0.9 }), { uvBlank: 0.96, bpBlank: 0.79, usedUvr: true, varDb: -22.0 }, 10);
+  assert.equal(r1.lost || false, false, 'Reading exit requires 2 consecutive hops');
+  const r2 = trSolo.observe(make({ '0:0': 0.9 }), { uvBlank: 0.96, bpBlank: 0.79, usedUvr: true, varDb: -23.0 }, 12);
+  assert.equal(r2.lost, true);
+  assert.equal(r2.reason, 'reading exit');
+  assert.equal(trSolo.cur, null);
+  // Subsequent UVR-killed dry speech (varDb=-33 dB, dBlk=+0.15, bpBlank=0.78) must NOT re-lock
+  trSolo.observe(make({ '1:0': 1.8 }), { uvBlank: 0.93, bpBlank: 0.78, usedUvr: true, varDb: -33.0 }, 16);
+  const noRelock = trSolo.observe(make({ '1:0': 1.8 }), { uvBlank: 0.93, bpBlank: 0.78, usedUvr: true, varDb: -34.0 }, 20);
+  assert.equal(noRelock.switched, false);
+  assert.equal(trSolo.cur, null);
+
+  // 2. Heavy-band singing (peak varDb=-5 dB, never > +10 dB) dipping to -22 dB must NOT trigger reading exit.
+  const trBand = new SongCtcTracker(songs);
+  trBand.observe(make({ '0:0': 1.8 }), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, varDb: -5.0 }, 0);
+  trBand.observe(make({ '0:0': 1.8 }), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, varDb: -4.0 }, 4);
+  trBand.observe(make({ '0:0': 1.0 }), { uvBlank: 0.95, bpBlank: 0.79, usedUvr: true, varDb: -22.0 }, 6);
+  const hb = trBand.observe(make({ '0:0': 1.0 }), { uvBlank: 0.95, bpBlank: 0.79, usedUvr: true, varDb: -22.0 }, 8);
+  assert.equal(hb.lost || false, false);
+  assert.equal(trBand.cur.song, 0);
+
+  // 3. evGate delays committing a stanza group to visitedGroups until held for visDwellSec (6 s)
+  const trEv = new SongCtcTracker(songs, { pFar: 0.0 });
+  trEv.observe(make({ '0:0': 1.8 }), { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true }, 0);
+  trEv.observe(make({ '0:0': 1.8 }), { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true }, 4);
+  trEv.observe(make({ '0:3': 2.2 }), { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true }, 6);
+  assert.equal(trEv.cur.slide, 3);
+  assert.equal(trEv.visitedGroups.has(2), false, 'Transient hop must not immediately poison visitedGroups');
+  trEv.observe(make({ '0:3': 1.5 }), { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true }, 12.5);
+  assert.equal(trEv.visitedGroups.has(2), true, 'Sustained >= 6s dwell should commit visitedGroups');
+
+  // 4. Dual-head heavy-band tracking uses trkUv/trkBp (keeping primary head for lock/hold)
+  const trDual = new SongCtcTracker(songs);
+  trDual.observe(make({ '0:0': 1.8 }, { '0:0': 1.2 }), { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true }, 0);
+  trDual.observe(make({ '0:0': 1.8 }, { '0:0': 1.2 }), { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true }, 4);
+  // Primary head still favors 0:0, while dual-head trkUv/trkBp clearly favors expected forward 0:1
+  const sw = trDual.observe(make({ '0:0': 1.4, '0:1': 0.2 }, { '0:0': 0.1, '0:1': 1.5 }), { uvBlank: 0.92, bpBlank: 0.82, usedUvr: true }, 6);
+  assert.equal(sw.switched, true);
+  assert.equal(sw.slide, 1);
+
+  // 5. lockCont: 2 strong hops + 1 softer continuation hop completes lockMinSec=4.0 (#2523 profile),
+  // whereas a single softer hop without 2 prior strong hops must NOT start a lock streak.
+  const trCont = new SongCtcTracker(songs);
+  assert.equal(trCont.observe(make({ '0:0': 1.30 }), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 10).switched, false);
+  assert.equal(trCont.lockCand, null);
+  assert.equal(trCont.observe(make({ '0:0': 1.45 }), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 12).switched, false);
+  assert.equal(trCont.observe(make({ '0:0': 1.42 }), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 14).switched, false);
+  const lkCont = trCont.observe(make({ '0:0': 1.32 }), { uvBlank: 0.90, bpBlank: 0.84, usedUvr: true }, 16);
+  assert.equal(lkCont.switched, true);
+  assert.equal(lkCont.slide, 0);
+});
+
+test('MutualKnnLogBand: mutual-kNN diffuses votes, propagates operator reanchor, and uvSeqId guards stale offHist', () => {
+  const { MutualKnnLogBand } = require(path.join(__dirname, '..', 'lib', 'songs', 'logBandDiffusion.js'));
+  // Synthetic 2-section repeating pattern (A repeats at t=0..12s and t=24..36s; B in between)
+  const makeVec = (seed) => {
+    const out = new Array(24);
+    for (let b = 0; b < 24; b++) out[b] = Math.sin(seed * 0.7 + b * 0.55) + 0.3 * Math.cos(seed * 1.1 - b * 0.3);
+    return out;
+  };
+  const mk = new MutualKnnLogBand(4, [true, false, false, false], { diffuseEvery: 1 });
+  let lastIdx = -1;
+  for (let i = 0; i < 80; i++) {
+    const phase = (i < 24 || (i >= 48 && i < 72)) ? (i % 24) : (100 + (i - 24));
+    const fi = mk.addFrame(i * 0.5, makeVec(phase));
+    if (fi >= 0) lastIdx = fi;
+  }
+  assert.ok(lastIdx >= 50);
+  // Operator taps slide 2 during the first A segment (~10 s) -> broadcasts to repeating A at t=30..36s
+  assert.equal(mk.reanchor(10.0, 2), true);
+  const q = mk.query(lastIdx, { scale: 0.45, maxBonus: 1.5, reanchorBonus: 2.5 });
+  assert.ok(q !== null, 'Expected mutual-kNN match against repeating segment');
+  assert.equal(q.slideK, 2);
+  assert.equal(q.clamped, true);
+  assert.ok(q.bonus[2] > q.bonus[1], 'Reanchored slide bonus must exceed un-clamped stanza');
+  assert.ok(mk.excl !== null && mk.excl.some((v) => v < 0), 'Stanza mutual exclusion must penalize dissimilar frames');
+
+  // uvSeqId guard in SongCtcTracker freezes offHist writes when async UVR has not advanced
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const songs = [
+    { songId: 1, itemId: 'i1', title: 'S1', slides: [{ index: 0, group: 0, isChorus: true }, { index: 1, group: 1, isChorus: false }, { index: 2, group: 2, isChorus: false }] },
+    { songId: 2, itemId: 'i2', title: 'S2', slides: [{ index: 0, group: 0, isChorus: true }, { index: 1, group: 1, isChorus: false }, { index: 2, group: 2, isChorus: false }, { index: 3, group: 3, isChorus: false }] },
+  ];
+  const mkScores = (uv0, bp0, uv1 = 0.2, bp1 = 0.2) => [
+    { song: 0, slide: 0, uv: uv0, bp: bp0, bias: 0, trkUv: uv0, trkBp: bp0, trkBias: 0 },
+    { song: 0, slide: 1, uv: uv1, bp: bp1, bias: 0, trkUv: uv1, trkBp: bp1, trkBias: 0 },
+    { song: 0, slide: 2, uv: 0.0, bp: 0.0, bias: 0, trkUv: 0.0, trkBp: 0.0, trkBias: 0 },
+    { song: 1, slide: 0, uv: 0.0, bp: 0.0, bias: 0, trkUv: 0.0, trkBp: 0.0, trkBias: 0 },
+    { song: 1, slide: 1, uv: 0.0, bp: 0.0, bias: 0, trkUv: 0.0, trkBp: 0.0, trkBias: 0 },
+    { song: 1, slide: 2, uv: 0.0, bp: 0.0, bias: 0, trkUv: 0.0, trkBp: 0.0, trkBias: 0 },
+    { song: 1, slide: 3, uv: 0.0, bp: 0.0, bias: 0, trkUv: 0.0, trkBp: 0.0, trkBias: 0 },
+  ];
+  const tr = new SongCtcTracker(songs);
+  tr.observe(mkScores(1.6, 1.5), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 1 }, 0);
+  tr.observe(mkScores(1.6, 1.5), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 1 }, 4);
+  assert.ok(tr.cur && tr.cur.song === 0);
+  const lenBefore = (tr.offHist.get('0:uv:1') || []).length;
+  // Same uvSeqId=1 in heavy-band mode -> uvPending freezes offHist writes
+  tr.observe(mkScores(1.6, 1.5, 0.9, 0.9), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 1 }, 5.5);
+  assert.equal((tr.offHist.get('0:uv:1') || []).length, lenBefore);
+  // New uvSeqId=2 resumes authoritative offHist writes
+  tr.observe(mkScores(1.6, 1.5, 0.4, 0.4), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 2 }, 7.0);
+  assert.equal((tr.offHist.get('0:uv:1') || []).length, lenBefore + 1);
+});

@@ -3,7 +3,7 @@
 ; Bundles portable Node.js + embedded Python with hash-verified wheels.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0-rc.10"
+  #define AppVersion "1.0.0-rc.11"
 #endif
 #ifndef StagingDir
   #define StagingDir "staging"

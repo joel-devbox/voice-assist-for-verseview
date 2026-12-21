@@ -306,7 +306,129 @@ class VocalIsoTests(unittest.TestCase):
         buf = vocal_iso.RollingWorshipBuffer(window_sec=11.5, hop_sec=4.0, sr=16000)
         self.assertEqual(buf.set_hop_sec(6.0), 6.0)
         self.assertEqual(buf.set_hop_sec(99.0), 8.0)
-        self.assertEqual(buf.set_hop_sec(0.5), 2.0)
+        self.assertEqual(buf.set_hop_sec(0.5), 1.5)
+
+    def test_incremental_uvr_buffer_1chunk_and_stitch(self):
+        import types
+        import numpy as np
+        import vocal_iso
+        calls = []
+
+        class _FakeSep:
+            def process(self, sr, stereo):
+                calls.append(stereo.shape[1] / float(sr))
+                return types.SimpleNamespace(
+                    sample_rate=sr,
+                    stems=[types.SimpleNamespace(data=stereo.copy())],
+                )
+
+        sep = _FakeSep()
+        inc = vocal_iso.IncrementalUvrBuffer(sr=16000)
+        t = np.linspace(0, 15.5, int(15.5 * 16000), endpoint=False, dtype=np.float32)
+        sig = 0.5 * np.sin(2.0 * np.pi * 440.0 * t).astype(np.float32)
+        win_n = int(11.5 * 16000)
+        v0, _ = inc.isolate(sep, sig[:win_n], 11.5)
+        self.assertEqual(len(v0), win_n)
+        self.assertAlmostEqual(calls[-1], 11.5, delta=0.05)
+        # Incremental 2.0 s hop must process only 5.5 s (1 MDX chunk: 5.0 s core + 0.5 s reflect pad)
+        v1, _ = inc.isolate(sep, sig[int(2.0 * 16000):int(13.5 * 16000)], 13.5)
+        self.assertEqual(len(v1), win_n)
+        self.assertAlmostEqual(calls[-1], 5.5, delta=0.05)
+        self.assertTrue(np.all(np.isfinite(v1)))
+        # Reset forces fresh full pass
+        inc.reset()
+        inc.isolate(sep, sig[int(4.0 * 16000):int(15.5 * 16000)], 15.5)
+        self.assertAlmostEqual(calls[-1], 11.5, delta=0.05)
+
+    def test_compute_var_db_and_dual_head_scores(self):
+        import numpy as np
+        import worship_ctc
+
+        sr = 16000
+        t = np.linspace(0, 2.5, int(2.5 * sr), endpoint=False, dtype=np.float32)
+        vox = 0.5 * np.sin(2.0 * np.pi * 440.0 * t).astype(np.float32)
+        # Clean solo singing (tiny residual) -> strongly positive VAR_dB
+        solo_var = worship_ctc.compute_var_db(vox + 0.02 * np.sin(2.0 * np.pi * 880.0 * t), vox, sr=sr)
+        self.assertGreater(solo_var, 15.0)
+        # UVR-attenuated speech (tiny stem vs raw) -> strongly negative VAR_dB
+        read_var = worship_ctc.compute_var_db(vox, 0.04 * vox, sr=sr)
+        self.assertLess(read_var, -15.0)
+        self.assertIsNone(worship_ctc.compute_var_db(vox[:8000], vox[:8000], sr=sr))
+
+        # Recency ramp is mean-1.0 and strictly increasing toward newest frame
+        ramp = worship_ctc._recency_ramp(288, alpha=1.0)
+        self.assertEqual(ramp.shape, (288, 1))
+        self.assertAlmostEqual(float(np.mean(ramp)), 1.0, places=5)
+        self.assertGreater(float(ramp[-1, 0]), float(ramp[0, 0]) * 2.5)
+
+        # Dual-head scoring emits trkUv/trkBp/trkBias, bpT6, and onUv/onBp/onBias without altering primary fields
+        sc = worship_ctc.WorshipCtcScorer(threads=1, bias_cache_path="")
+        sc.sess = object()  # bypass lazy load()
+        sc.id2t = {i: f"t{i}" for i in range(10)}
+        sc.t2i = {v: k for k, v in sc.id2t.items()}
+        sc.songs = [{
+            "song": 0, "slide": 0, "group": 0, "isChorus": True,
+            "fg": [[1], [2], [3]], "lgs": [], "on_fg": [[1], [2]],
+            "bias": 0.123, "trkBias": 0.045, "onBias": 0.012,
+            "fg_idx": 0, "lg_idxs": [], "on_idx": 0,
+        }]
+        sc._batch = {
+            "Q": 1, "L_max": 3,
+            "gidx": np.array([[0, 1, 2]], dtype=np.int32),
+            "lens": np.array([3], dtype=np.int32),
+            "grp_list": [[1], [2], [3]],
+        }
+        sc._on_batch = {
+            "Q": 1, "L_max": 2,
+            "gidx": np.array([[0, 1]], dtype=np.int32),
+            "lens": np.array([2], dtype=np.int32),
+            "grp_list": [[1], [2]],
+        }
+        lp = np.full((220, 257), -8.0, dtype=np.float32)
+        lp[:, 256] = -0.1
+        lp[50:70, 1] = -0.2
+        lp[100:120, 2] = -0.2
+        lp[160:180, 3] = -0.2
+        res = sc.score_dual_branch(
+            None,
+            np.zeros(sr, dtype=np.float32),
+            used_uvr=True,
+            lp_bp_precomputed=lp,
+            lp_uv_precomputed=lp,
+            uv_blank_precomputed=0.91,
+            uv_text_precomputed="test",
+        )
+        self.assertEqual(len(res["scores"]), 1)
+        row = res["scores"][0]
+        for k in ("uv", "bp", "bias", "trkUv", "trkBp", "trkBias", "bpT6", "onUv", "onBp", "onBias"):
+            self.assertIn(k, row)
+            self.assertTrue(np.isfinite(row[k]))
+        self.assertAlmostEqual(row["bias"], 0.123, places=3)
+        self.assertAlmostEqual(row["trkBias"], 0.045, places=3)
+        self.assertAlmostEqual(row["onBias"], 0.012, places=3)
+        self.assertAlmostEqual(res["uvBlank"], 0.91, places=3)
+        self.assertEqual(res["uvText"], "test")
+
+    def test_worship_logband_2hz_tail_volume_invariant_and_causal(self):
+        import numpy as np
+        import worship_ctc
+
+        sr = 16000
+        t = np.arange(sr * 6, dtype=np.float32) / sr
+        wav = 0.2 * np.sin(2 * np.pi * 440.0 * t) + 0.1 * np.sin(2 * np.pi * 880.0 * t)
+        fr1, lt1 = worship_ctc.compute_logband_2hz_tail(wav, t_end=6.0, last_t=-1e9, max_frames=4)
+        self.assertTrue(1 <= len(fr1) <= 4)
+        self.assertEqual(len(fr1[0]), 25)
+        self.assertAlmostEqual(lt1, 6.0, places=2)
+        # Per-frame mean stripped -> zero mean across 24 bands
+        self.assertAlmostEqual(float(np.mean(fr1[-1][1:])), 0.0, places=3)
+        # Volume invariance: 5x louder signal produces nearly identical normalized band profile
+        fr_loud, _ = worship_ctc.compute_logband_2hz_tail(wav * 5.0, t_end=6.0, last_t=-1e9, max_frames=4)
+        self.assertTrue(np.allclose(fr1[-1][1:], fr_loud[-1][1:], atol=1e-2))
+        # Causal deduplication: querying again at same t_end emits 0 duplicate frames
+        fr_dup, lt_dup = worship_ctc.compute_logband_2hz_tail(wav, t_end=6.0, last_t=lt1, max_frames=4)
+        self.assertEqual(fr_dup, [])
+        self.assertEqual(lt_dup, lt1)
 
 
 if __name__ == "__main__":

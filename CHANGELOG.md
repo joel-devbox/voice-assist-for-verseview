@@ -2,6 +2,14 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.11] - 2026-12-21 (Pre-Release)
+### Added
+- **Decoupled `1.5 s` Worship CTC Fast Path + Async UVR Worker (`service/stream_asr.py`, `service/vocal_iso.py`):** 1-chunk `IncrementalUvrBuffer` (`5.0 s + 0.5 s` reflect right-pad), `session.intra_op.allow_spinning = "0"`, auto `4T/2T`, dynamic `6.0 s` solo probe, and `100 ms` thermal-relief pause (`decodeSec p50`: `1.782 s -> 0.340–0.349 s`, `5.2x` faster).
+- **Mutual-kNN `LogBand 2 Hz` label diffusion (`lib/songs/logBandDiffusion.js`):** Pure JS `Float32Array` volume-invariant repetition tracker (`< 0.6 ms`/frame @ 2 Hz, `80.3%` Cycle-2 purity vs `59.8%` Union-Find) with instant operator `reanchor()` clamp propagation and stanza mutual exclusion.
+- **Dual-head recency ramp, onset suffix `Q`, leaky lock & `uvSeqId` guard:** Zero-extra-ORT recency ramp (`alpha = 1.0`) + `3.5 s` onset suffix (`onUv`/`onBp`/`onBias`), hop-invariant leaky evidence lock integrator (`leakyLock`), dry-solo Bible-reading exit (`readExit` + `lockBlockSpeechVarDb = -22.0`), and `uvSeqId` stale-UVR double-counting guard.
+### Fixed
+- **Clean-runner CI test guard (`test/contextEngine.test.js`):** Guards `municode.db`-dependent assertion with `if (!bibleStore.hasLoadedDb) return;` (fixes `v1.0.0-rc.10` release CI failure).
+
 ## [1.0.0-rc.10] - 2026-12-21 (Pre-Release)
 ### Added
 - **Worship CTC tracker (`service/worship_ctc.py`, `service/worship_ctc_prior.json`):** Closed-set soft-floor PMI + batched Viterbi + dual-gate UVR/bandpass HMM reusing `IndicConformer-ml` (`onnxruntime==1.32.0`), disk bias cache (`3 ms` warm load), parallel `UVR || BP-ORT`, and EMA adaptive `hop_sec` (`4.0–8.0 s`).

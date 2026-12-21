@@ -2605,6 +2605,9 @@ test('Dec 20 fixes: 2-hit quote anchor locks unannounced chapter for adutha vaak
   const falseQ = ce.process({ type: 'final', text: "It's for a beautiful", tStart: 1, tEnd: 3 });
   assert.equal(falseQ.length, 0);
 
+  // Skip DB-dependent Malayalam quote assertions only if local Bible DBs are absent (e.g. clean CI)
+  if (!bibleStore.hasLoadedDb) return;
+
   // Two unannounced Malayalam quote hits in Psalm 96 within 60s -> promotes Psalm 96 anchor
   const q1 = ce.process({
     type: 'final',
