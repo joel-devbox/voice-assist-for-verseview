@@ -15,18 +15,28 @@ const LOCAL_DATA_DIR = require('../lib/appPaths').dataDir();
 const MODELS_TARGET = path.join(LOCAL_DATA_DIR, 'models');
 const DEFAULT_PACK_DIR = path.join(__dirname, '..', 'models-pack');
 
+const EN_MIRROR_BASE = 'https://github.com/joel-devbox/voice-assist-for-verseview/releases/download/models-en-1';
+
 const MODELS = [
   {
     name: 'sherpa-onnx-streaming-zipformer-en-2023-06-26',
+    urls: [
+      `${EN_MIRROR_BASE}/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2`,
+      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2',
+    ],
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2',
     sha256: '639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282',
     bytes: 310414022,
   },
   {
     name: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
+    urls: [
+      `${EN_MIRROR_BASE}/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2`,
+      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2',
+    ],
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2',
-    sha256: '6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714',
-    bytes: 482440461,
+    sha256: '32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775',
+    bytes: 482423982,
   },
 ];
 
@@ -87,9 +97,9 @@ async function ensureModels({ modelsDir = null, onProgress = null } = {}) {
       continue;
     }
 
-    // 3. Download via the built-in curl.exe + strict SHA-256 check
+    // 3. Download via the built-in curl.exe + strict SHA-256 check (mirror first, upstream fallback)
     console.log(`[Download] Fetching ${m.name} (one-time)...`);
-    await downloadVerified([m.url], archivePath, { sha256: m.sha256, bytes: m.bytes, onProgress: (d, t) => report(d, t), log: console.log });
+    await downloadVerified(m.urls || [m.url], archivePath, { sha256: m.sha256, bytes: m.bytes, onProgress: (d, t) => report(d, t), log: console.log });
     console.log(`[OK] SHA-256 verified. Extracting ${m.name}...`);
     report(m.bytes, m.bytes, 'extract');
     try {

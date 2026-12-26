@@ -123,3 +123,15 @@ test('model installer supports optional vocal isolation download', async () => {
   assert.equal(last.percent, 100);
   assert.ok(seen.some((s) => s.percent === 50));
 });
+
+test('English MODELS list uses pinned models-en-1 mirror first with upstream k2-fsa fallback', () => {
+  const { MODELS } = require(path.join(__dirname, '..', 'scripts', 'download-models.js'));
+  assert.equal(MODELS.length, 2);
+  for (const m of MODELS) {
+    assert.ok(Array.isArray(m.urls) && m.urls.length >= 2, `${m.name} must list mirror + fallback URLs`);
+    assert.match(m.urls[0], /^https:\/\/github\.com\/joel-devbox\/voice-assist-for-verseview\/releases\/download\/models-en-1\//);
+    assert.match(m.urls[1], /^https:\/\/github\.com\/k2-fsa\/sherpa-onnx\/releases\/download\/asr-models\//);
+    assert.match(m.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(m.bytes > 100_000_000);
+  }
+});

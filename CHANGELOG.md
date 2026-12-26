@@ -2,6 +2,12 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.13] - 2026-12-26 (Pre-Release)
+### Fixed
+- **First-run English model SHA-256 mismatch (`scripts/download-models.js`, `scripts/setup.ps1`):** Updated `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2` SHA-256 to `32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775` (`482,423,982` B) after upstream `k2-fsa/sherpa-onnx` split `encoder.int8.onnx` into graph + external weights on `2026-12-25` (verified English speech decode with `sherpa-onnx 2.0.3`).
+### Added
+- **Pinned English model mirror (`models-en-1`) with automatic fallback:** Both English archives are now mirrored on release `models-en-1` and checked first (falling back to `k2-fsa/sherpa-onnx` if unreachable), both strictly SHA-256 verified.
+
 ## [1.0.0-rc.12] - 2026-12-26 (Pre-Release)
 ### Added
 - **Single-worker interleaved `K=1/2` Worship scheduler (`service/stream_asr.py`, `service/vocal_iso.py`):** Latest-wins queue, physical-core thread sizing, Windows 11 EcoQoS opt-out while active, adaptive hop ladder `(1.5, 2.0, 2.2, 2.6 s)` with `uv_age_max <= 8.2 s`, `single_chunk_only=True` under `K >= 2` (eliminates `uvFull` reset spirals), UVR input gain normalization, and `sourceType`/`rssMb` JSONL logging.

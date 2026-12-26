@@ -162,17 +162,24 @@ Write-Host "[2/4] Installing minimal Python runtime packages..." -ForegroundColo
 if ($LASTEXITCODE -ne 0) { throw "pip install failed." }
 Write-Host "[OK] Python packages installed." -ForegroundColor Green
 
-# 4. Install offline ONNX ASR models (copy from -ModelsDir or download from k2-fsa/sherpa-onnx releases)
+# 4. Install offline ONNX ASR models (copy from -ModelsDir or download from pinned mirror with k2-fsa/sherpa-onnx fallback)
+$EnMirrorBase = "https://github.com/joel-devbox/voice-assist-for-verseview/releases/download/models-en-1"
 $Models = @(
     @{
         Name   = "sherpa-onnx-streaming-zipformer-en-2023-06-26"
-        Url    = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2"
+        Urls   = @(
+            "$EnMirrorBase/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2"
+        )
         Sha256 = "639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282"
     },
     @{
         Name   = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
-        Url    = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2"
-        Sha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714"
+        Urls   = @(
+            "$EnMirrorBase/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2"
+        )
+        Sha256 = "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"
     }
 )
 
@@ -192,18 +199,33 @@ foreach ($m in $Models) {
     }
 
     $archive = Join-Path $ModelsTarget "$($m.Name).tar.bz2"
-    Write-Host "     Downloading $($m.Name) (~100-650 MB, one-time)..."
-    & curl.exe -L --progress-bar -o $archive $m.Url
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $archive)) {
-        throw "Failed to download $($m.Url). If offline, copy the model folder onto a USB drive and re-run with -ModelsDir <USB_PATH>."
-    }
-    Write-Host "     Verifying SHA-256 checksum..."
-    $actualHash = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLower()
-    if ($actualHash -ne $m.Sha256.ToLower()) {
+    $verified = $false
+    $lastErr = ""
+    foreach ($u in $m.Urls) {
+        Write-Host "     Downloading $($m.Name) from $u (~100-650 MB, one-time)..."
         Remove-Item -Force $archive -ErrorAction SilentlyContinue
-        throw "SHA-256 checksum mismatch for $($m.Name)! Expected $($m.Sha256), got $actualHash. Refusing to extract."
+        & curl.exe -L --progress-bar -o $archive $u
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $archive)) {
+            $lastErr = "Failed to download $u"
+            Write-Host "     [WARN] $lastErr; trying next source..." -ForegroundColor Yellow
+            Remove-Item -Force $archive -ErrorAction SilentlyContinue
+            continue
+        }
+        Write-Host "     Verifying SHA-256 checksum..."
+        $actualHash = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLower()
+        if ($actualHash -ne $m.Sha256.ToLower()) {
+            $lastErr = "SHA-256 mismatch for $($m.Name) from $u! Expected $($m.Sha256), got $actualHash."
+            Write-Host "     [WARN] $lastErr; trying next source..." -ForegroundColor Yellow
+            Remove-Item -Force $archive -ErrorAction SilentlyContinue
+            continue
+        }
+        Write-Host "     [OK] SHA-256 verified ($($actualHash.Substring(0, 12))...)" -ForegroundColor Green
+        $verified = $true
+        break
     }
-    Write-Host "     [OK] SHA-256 verified ($($actualHash.Substring(0, 12))...)" -ForegroundColor Green
+    if (-not $verified) {
+        throw "$lastErr If offline, copy the model folder onto a USB drive and re-run with -ModelsDir <USB_PATH>."
+    }
     Write-Host "     Extracting $($m.Name) ..."
     & tar.exe -xjf $archive -C $ModelsTarget
     if ($LASTEXITCODE -ne 0) { throw "Failed to extract $archive." }
