@@ -96,7 +96,9 @@
         "vocalIsoSec": { "type": "number" },
         "audioHealth": { "type": ["object", "null"] },
         "ctcScores": { "type": ["array", "null"] },
-        "ctcMeta": { "type": ["object", "null"] }
+        "ctcMeta": { "type": ["object", "null"] },
+        "mlRefSpot": { "type": ["object", "null"] },
+        "mlRefCand": { "type": ["object", "null"] }
       }
     },
     {

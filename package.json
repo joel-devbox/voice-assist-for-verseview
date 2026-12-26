@@ -1,6 +1,6 @@
 {
   "name": "voice-assist-for-verseview",
-  "version": "1.0.0-rc.11",
+  "version": "1.0.0-rc.12",
   "description": "100% Offline, CPU-Only Real-Time Bible Reference Assistant for VerseVIEW 10/11",
   "author": "Joel James (https://github.com/joel-devbox)",
   "license": "Apache-2.0",

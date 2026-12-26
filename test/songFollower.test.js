@@ -1128,13 +1128,234 @@ test('MutualKnnLogBand: mutual-kNN diffuses votes, propagates operator reanchor,
   ];
   const tr = new SongCtcTracker(songs);
   tr.observe(mkScores(1.6, 1.5), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 1 }, 0);
-  tr.observe(mkScores(1.6, 1.5), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 1 }, 4);
+  tr.observe(mkScores(1.6, 1.5), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 2 }, 4);
   assert.ok(tr.cur && tr.cur.song === 0);
   const lenBefore = (tr.offHist.get('0:uv:1') || []).length;
-  // Same uvSeqId=1 in heavy-band mode -> uvPending freezes offHist writes
-  tr.observe(mkScores(1.6, 1.5, 0.9, 0.9), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 1 }, 5.5);
+  // Same uvSeqId=2 in heavy-band mode -> uvPending freezes offHist writes
+  tr.observe(mkScores(1.6, 1.5, 0.9, 0.9), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 2 }, 5.5);
   assert.equal((tr.offHist.get('0:uv:1') || []).length, lenBefore);
-  // New uvSeqId=2 resumes authoritative offHist writes
-  tr.observe(mkScores(1.6, 1.5, 0.4, 0.4), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 2 }, 7.0);
+  // New uvSeqId=3 resumes authoritative offHist writes
+  tr.observe(mkScores(1.6, 1.5, 0.4, 0.4), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 3 }, 7.0);
   assert.equal((tr.offHist.get('0:uv:1') || []).length, lenBefore + 1);
+});
+
+test('SongCtcTracker rc.12: uvBlank>0.985 BP fallback, uvCadence bypass, stale onUv zeroing, and readExit preservation', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const songs = [
+    { songId: 1, itemId: 'i1', title: 'S1', slides: [{ index: 0, group: 0, isChorus: true }, { index: 1, group: 1, isChorus: false }, { index: 2, group: 2, isChorus: false }] },
+    { songId: 2, itemId: 'i2', title: 'S2', slides: [{ index: 0, group: 0, isChorus: true }, { index: 1, group: 1, isChorus: false }, { index: 2, group: 2, isChorus: false }, { index: 3, group: 3, isChorus: false }] },
+  ];
+  const mk = (bp0, uv0 = -0.35, on0Uv = -0.5, on0Bp = 0.8) => [
+    { song: 0, slide: 0, uv: uv0, bp: bp0, bias: 0, trkUv: uv0, trkBp: bp0, trkBias: 0, onUv: on0Uv, onBp: on0Bp, onBias: 0 },
+    { song: 0, slide: 1, uv: -0.35, bp: 0.1, bias: 0, trkUv: -0.35, trkBp: 0.1, trkBias: 0, onUv: 0.0, onBp: 0.0, onBias: 0 },
+    { song: 0, slide: 2, uv: -0.35, bp: 0.0, bias: 0, trkUv: -0.35, trkBp: 0.0, trkBias: 0, onUv: 0.0, onBp: 0.0, onBias: 0 },
+    { song: 1, slide: 0, uv: -0.35, bp: 0.0, bias: 0, trkUv: -0.35, trkBp: 0.0, trkBias: 0, onUv: 0.0, onBp: 0.0, onBias: 0 },
+    { song: 1, slide: 1, uv: -0.35, bp: 0.0, bias: 0, trkUv: -0.35, trkBp: 0.0, trkBias: 0, onUv: 0.0, onBp: 0.0, onBias: 0 },
+    { song: 1, slide: 2, uv: -0.35, bp: 0.0, bias: 0, trkUv: -0.35, trkBp: 0.0, trkBias: 0, onUv: 0.0, onBp: 0.0, onBias: 0 },
+    { song: 1, slide: 3, uv: -0.35, bp: 0.0, bias: 0, trkUv: -0.35, trkBp: 0.0, trkBias: 0, onUv: 0.0, onBp: 0.0, onBias: 0 },
+  ];
+
+  // 1. uvBlank > 0.985 with singing bpBlank=0.84 falls back cleanly to BP (uvMode='Uc') and locks
+  const trFb = new SongCtcTracker(songs);
+  trFb.observe(mk(1.6), { uvBlank: 0.992, bpBlank: 0.84, usedUvr: true }, 0);
+  trFb.observe(mk(1.6), { uvBlank: 0.992, bpBlank: 0.84, usedUvr: true }, 2);
+  const lk = trFb.observe(mk(1.6), { uvBlank: 0.992, bpBlank: 0.84, usedUvr: true }, 4);
+  assert.equal(lk.switched, true);
+  assert.equal(lk.song, 0);
+  assert.equal(lk.uvMode, 'Uc');
+
+  // 2. Spoken prayer (bpBlank=0.65) and silence (bpBlank=0.95) must NOT trigger uvBlank>0.985 fallback
+  const trPray = new SongCtcTracker(songs);
+  for (const t of [0, 2, 4, 6]) {
+    const rp = trPray.observe(mk(1.9), { uvBlank: 0.995, bpBlank: 0.65, usedUvr: true }, t);
+    assert.equal(rp.song, null);
+    assert.equal(rp.gateFail, 'uvBHi');
+  }
+  const trSil = new SongCtcTracker(songs);
+  for (const t of [0, 2, 4, 6]) {
+    const rs = trSil.observe(mk(1.9), { uvBlank: 0.995, bpBlank: 0.95, usedUvr: true }, t);
+    assert.equal(rs.song, null);
+    assert.equal(rs.gateFail, 'uvBHi');
+  }
+
+  // 3. readExit fires FIRST even when uvBlank > 0.985 (Psalm 96 dry-solo -> reading)
+  const trRx = new SongCtcTracker(songs);
+  trRx.observe(mk(1.6, 1.6), { uvBlank: 0.91, bpBlank: 0.90, usedUvr: true, varDb: 15.0 }, 0);
+  trRx.observe(mk(1.6, 1.6), { uvBlank: 0.91, bpBlank: 0.90, usedUvr: true, varDb: 15.0 }, 4);
+  assert.ok(trRx.cur && trRx.cur.song === 0);
+  // One locked solo hop establishes peakVarDb > +10 dB
+  trRx.observe(mk(1.6, 1.6), { uvBlank: 0.91, bpBlank: 0.90, usedUvr: true, varDb: 15.0 }, 5);
+  trRx.observe(mk(1.6, 0.2), { uvBlank: 0.991, bpBlank: 0.79, usedUvr: true, varDb: -25.0 }, 6);
+  const rx = trRx.observe(mk(1.6, 0.2), { uvBlank: 0.991, bpBlank: 0.79, usedUvr: true, varDb: -25.0 }, 8);
+  assert.equal(rx.lost, true);
+  assert.equal(rx.reason, 'reading exit');
+
+  // 4. Planned K=2 inter-UVR hop (uvCadence: true) must NOT freeze offHist writes
+  const trCad = new SongCtcTracker(songs);
+  trCad.observe(mk(1.5, 1.6), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 1 }, 0);
+  trCad.observe(mk(1.5, 1.6), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 2 }, 4);
+  assert.ok(trCad.cur && trCad.cur.song === 0);
+  const n0 = (trCad.offHist.get('0:uv:1') || []).length;
+  trCad.observe(mk(1.5, 1.6), { uvBlank: 0.91, bpBlank: 0.80, usedUvr: true, uvSeqId: 2, uvCadence: true, uvAgeSec: 1.6 }, 5.6);
+  assert.equal((trCad.offHist.get('0:uv:1') || []).length, n0 + 1);
+});
+
+test('SongCtcTracker small-N holdPeak bottom-70% RMS prevents false unlock when N<=24 and still exits on silence', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const mkSong = (songIdx, nSlides) => ({
+    id: `sm_${songIdx}`,
+    itemId: `i${songIdx}`,
+    title: `SM${songIdx}`,
+    slides: Array.from({ length: nSlides }, (_, k) => ({
+      index: k,
+      group: k < 2 ? 0 : k,
+      isChorus: k < 2,
+      text: `word_${songIdx}_${k}`,
+      lines: [`word_${songIdx}_${k}`],
+    })),
+  });
+  const songs = [mkSong(0, 5), mkSong(1, 5), mkSong(2, 5)]; // N = 15 <= 24
+  const tr = new SongCtcTracker(songs);
+  const mkScores = (hotVal, otherVal = 0) => {
+    const out = [];
+    for (let s = 0; s < songs.length; s++) {
+      for (let k = 0; k < 5; k++) {
+        // Two hot Pallavi siblings inflate full-set RMS while keeping raw score above holdRawMin
+        const v = (s === 0 && k < 2) ? hotVal : (s === 0 && k === 2 ? hotVal * 0.6 : otherVal);
+        out.push({ song: s, slide: k, uv: v, bp: v, bias: 0 });
+      }
+    }
+    return out;
+  };
+  const meta = { uvBlank: 0.91, bpBlank: 0.82, usedUvr: true };
+  // Lock cleanly on strong signal
+  tr.observe(mkScores(2.0), meta, 0);
+  tr.observe(mkScores(2.0), meta, 4);
+  assert.ok(tr.cur && tr.cur.song === 0);
+
+  // Sustained ambiguous two-sibling Pallavi scores stay locked past exitAfterSec=24s (no small-N self-compression drop)
+  for (let t = 8; t <= 40; t += 4) {
+    const r = tr.observe(mkScores(0.85, 0.05), meta, t);
+    assert.equal(r.song, 0, `expected hold at t=${t}`);
+  }
+
+  // Raw silence / weak match below holdRawMin still unlocks cleanly after exitAfterSec=24s
+  let lost = false;
+  for (let t = 44; t <= 80; t += 4) {
+    const r = tr.observe(mkScores(0.10, 0.05), meta, t);
+    if (r.lost) lost = true;
+  }
+  assert.equal(lost, true);
+  assert.equal(tr.cur, null);
+});
+
+test('SongCtcTracker lock guards: repeated K=2 uvSeqId never double-counts and negative UV z blocks BP-only speech lock', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const mkSong = (songIdx) => ({
+    id: `g_${songIdx}`,
+    itemId: `i${songIdx}`,
+    title: `G${songIdx}`,
+    slides: Array.from({ length: 6 }, (_, k) => ({
+      index: k, group: k, isChorus: k === 0, text: `w_${songIdx}_${k}`, lines: [`w_${songIdx}_${k}`],
+    })),
+  });
+  const songs = [mkSong(0), mkSong(1), mkSong(2)];
+  const mk = (uHot, bHot, uOther = 0, bOther = 0) => {
+    const out = [];
+    for (let s = 0; s < 3; s++) {
+      for (let k = 0; k < 6; k++) {
+        out.push({ song: s, slide: k, uv: s === 0 && k === 0 ? uHot : uOther, bp: s === 0 && k === 0 ? bHot : bOther, bias: 0 });
+      }
+    }
+    return out;
+  };
+  // 1. Repeated K=2 uvSeqId (same heavy-band UVR frame) must NOT satisfy lockMinSec/lockEvThresh twice
+  const trSeq = new SongCtcTracker(songs);
+  trSeq.observe(mk(1.8, 1.5), { uvBlank: 0.90, bpBlank: 0.80, usedUvr: true, uvSeqId: 7, uvState: 'ok' }, 0);
+  trSeq.observe(mk(1.8, 1.5), { uvBlank: 0.90, bpBlank: 0.80, usedUvr: true, uvSeqId: 7, uvCadence: true }, 2.2);
+  const r3 = trSeq.observe(mk(1.8, 1.5), { uvBlank: 0.90, bpBlank: 0.80, usedUvr: true, uvSeqId: 7, uvCadence: true }, 4.4);
+  assert.equal(r3.song, null);
+  // A distinct next UVR frame (seq 8) completes lock cleanly
+  const r4 = trSeq.observe(mk(1.8, 1.5), { uvBlank: 0.90, bpBlank: 0.80, usedUvr: true, uvSeqId: 8, uvState: 'ok' }, 6.6);
+  assert.equal(r4.song, 0);
+
+  // 2. Non-collapsed UVR actively scoring candidate below median (uZ < 0) blocks BP-only speech lock
+  const trBp = new SongCtcTracker(songs);
+  trBp.observe(mk(-0.4, 2.0, 0.1, 0.0), { uvBlank: 0.90, bpBlank: 0.82, usedUvr: true, uvSeqId: 1 }, 0);
+  trBp.observe(mk(-0.4, 2.0, 0.1, 0.0), { uvBlank: 0.90, bpBlank: 0.82, usedUvr: true, uvSeqId: 2 }, 2.2);
+  const rb = trBp.observe(mk(-0.4, 2.0, 0.1, 0.0), { uvBlank: 0.90, bpBlank: 0.82, usedUvr: true, uvSeqId: 3 }, 4.4);
+  assert.equal(rb.song, null);
+
+  // 3. Dry speech with uvBlank>0.985 and varDb>-15 dB (NOT quiet/reverb collapse) also blocks Uc lock if uZ<0,
+  // while genuine quiet/reverb collapse (varDb=-40 dB) still allows Uc BP-only lock!
+  const trUcSpeech = new SongCtcTracker(songs);
+  for (const [seq, t] of [[1, 0], [2, 2.2], [3, 4.4]]) {
+    const r = trUcSpeech.observe(mk(-0.4, 2.0, 0.1, 0.0), { uvBlank: 0.990, bpBlank: 0.84, usedUvr: true, varDb: 6.9, uvSeqId: seq }, t);
+    assert.equal(r.song, null);
+  }
+  const trUcQuiet = new SongCtcTracker(songs);
+  trUcQuiet.observe(mk(-0.4, 2.0, 0.1, 0.0), { uvBlank: 0.990, bpBlank: 0.88, usedUvr: true, varDb: -40.0, uvSeqId: 1 }, 0);
+  trUcQuiet.observe(mk(-0.4, 2.0, 0.1, 0.0), { uvBlank: 0.990, bpBlank: 0.88, usedUvr: true, varDb: -40.0, uvSeqId: 2 }, 2.2);
+  const rOk = trUcQuiet.observe(mk(-0.4, 2.0, 0.1, 0.0), { uvBlank: 0.990, bpBlank: 0.88, usedUvr: true, varDb: -40.0, uvSeqId: 3 }, 4.4);
+  assert.equal(rOk.song, 0);
+  assert.equal(rOk.uvMode, 'Uc');
+
+  // 4. Dry speech where UVR widens blank gap >=0.10, bpBlank<0.85, and rawU<0.70 blocks BP-only lock (even when uZ>0)
+  const trDry = new SongCtcTracker(songs);
+  const dryScores = mk(0.55, 1.8, 0.0, 0.0);
+  // Add a competing UVR peak so uMargin < bMargin / 1.20 and useBp=true engages
+  dryScores.find((x) => x.song === 1 && x.slide === 1).uv = 0.45;
+  for (const [seq, t] of [[1, 0], [2, 2.2], [3, 4.4]]) {
+    const r = trDry.observe(dryScores, { uvBlank: 0.974, bpBlank: 0.81, usedUvr: true, varDb: 3.0, uvSeqId: seq }, t);
+    assert.equal(r.song, null);
+  }
+});
+
+test('SongCtcTracker attenuated-UVR BP-dominant fallback recovers K=2 singing lock while blocking prayer and disagreement', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const mkSong = (songIdx) => ({
+    id: `a_${songIdx}`,
+    itemId: `i${songIdx}`,
+    title: `A${songIdx}`,
+    slides: Array.from({ length: 5 }, (_, k) => ({
+      index: k, group: k, isChorus: k === 0, text: `aw_${songIdx}_${k}`, lines: [`aw_${songIdx}_${k}`],
+    })),
+  });
+  const songs = [mkSong(0), mkSong(1), mkSong(2)];
+  const mk = (uHot, bHot, uOther = 0.0, bOther = 0.0) => {
+    const out = [];
+    for (let s = 0; s < 3; s++) {
+      for (let k = 0; k < 5; k++) {
+        out.push({ song: s, slide: k, uv: s === 1 && k === 0 ? uHot : uOther, bp: s === 1 && k === 0 ? bHot : bOther, bias: 0 });
+      }
+    }
+    return out;
+  };
+
+  // 1. Singing with attenuated UVR (uvBlank=0.93, rawU=0.84, uZ>0) and strong BP (bpBlank=0.86, rawB=1.42)
+  // locks cleanly across K=2 ok/cadence hops via uvMode='Uc'.
+  const trOk = new SongCtcTracker(songs);
+  const r1 = trOk.observe(mk(0.84, 1.42), { uvBlank: 0.928, bpBlank: 0.862, usedUvr: true, varDb: -5.4, uvSeqId: 10, uvState: 'ok' }, 0);
+  assert.equal(r1.uvMode, 'Uc');
+  const r2 = trOk.observe(mk(0.84, 1.46), { uvBlank: 0.928, bpBlank: 0.857, usedUvr: true, varDb: -5.4, uvSeqId: 10, uvCadence: true }, 2.2);
+  assert.equal(r2.uvMode, 'Uc');
+  const r3 = trOk.observe(mk(0.84, 1.42), { uvBlank: 0.928, bpBlank: 0.862, usedUvr: true, varDb: -5.4, uvSeqId: 11, uvState: 'ok' }, 4.4);
+  assert.equal(r3.song, 1);
+  assert.equal(r3.slide, 0);
+  assert.equal(r3.uvMode, 'Uc');
+
+  // 2. Spoken prayer (bpBlank=0.65 < 0.85) must NOT trigger attenuated-UVR BP fallback
+  const trPray = new SongCtcTracker(songs);
+  for (const [seq, cad, t] of [[10, false, 0], [10, true, 2.2], [11, false, 4.4]]) {
+    const r = trPray.observe(mk(0.84, 1.75), { uvBlank: 0.935, bpBlank: 0.65, usedUvr: true, varDb: -12.0, uvSeqId: seq, uvCadence: cad }, t);
+    assert.equal(r.song, null);
+  }
+
+  // 3. Active UVR disagreement (uc[bestB] < 0) must NOT trigger attenuated-UVR BP fallback
+  const trDis = new SongCtcTracker(songs);
+  for (const [seq, cad, t] of [[10, false, 0], [10, true, 2.2], [11, false, 4.4]]) {
+    const r = trDis.observe(mk(-0.30, 1.60, 0.10, 0.0), { uvBlank: 0.935, bpBlank: 0.87, usedUvr: true, varDb: -5.0, uvSeqId: seq, uvCadence: cad }, t);
+    assert.equal(r.song, null);
+    assert.equal(r.uvMode, 'U');
+  }
 });

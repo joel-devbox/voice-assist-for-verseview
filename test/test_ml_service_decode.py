@@ -330,15 +330,33 @@ class VocalIsoTests(unittest.TestCase):
         v0, _ = inc.isolate(sep, sig[:win_n], 11.5)
         self.assertEqual(len(v0), win_n)
         self.assertAlmostEqual(calls[-1], 11.5, delta=0.05)
-        # Incremental 2.0 s hop must process only 5.5 s (1 MDX chunk: 5.0 s core + 0.5 s reflect pad)
+        # Incremental 2.0 s hop must process only 5.8 s (1 MDX chunk: 5.3 s core + 0.5 s reflect pad)
         v1, _ = inc.isolate(sep, sig[int(2.0 * 16000):int(13.5 * 16000)], 13.5)
         self.assertEqual(len(v1), win_n)
-        self.assertAlmostEqual(calls[-1], 5.5, delta=0.05)
+        self.assertAlmostEqual(calls[-1], 5.8, delta=0.05)
         self.assertTrue(np.all(np.isfinite(v1)))
         # Reset forces fresh full pass
         inc.reset()
         inc.isolate(sep, sig[int(4.0 * 16000):int(15.5 * 16000)], 15.5)
         self.assertAlmostEqual(calls[-1], 11.5, delta=0.05)
+
+    def test_ort_uvr_separator_disables_cpu_arena_and_matches_chunk_contract(self):
+        import os
+        import numpy as np
+        import vocal_iso
+        mp = os.path.join(vocal_iso.default_vocal_model_dir(), vocal_iso.VOCAL_MODEL_FILENAME)
+        if not os.path.isfile(mp):
+            self.skipTest("UVR_MDXNET_1_9703.onnx not present in LOCALAPPDATA")
+        sep = vocal_iso.build_vocal_separator(threads=2)
+        self.assertIsInstance(sep, vocal_iso.OrtUvrSeparator)
+        so = sep.sess.get_session_options()
+        self.assertFalse(so.enable_cpu_mem_arena)
+        self.assertFalse(so.enable_mem_pattern)
+        x = np.zeros((2, 44100), dtype=np.float32)
+        res = sep.process(44100, x)
+        self.assertEqual(res.sample_rate, 44100)
+        self.assertEqual(res.stems[0].data.shape, x.shape)
+        self.assertTrue(np.all(np.isfinite(res.stems[0].data)))
 
     def test_compute_var_db_and_dual_head_scores(self):
         import numpy as np
@@ -355,34 +373,22 @@ class VocalIsoTests(unittest.TestCase):
         self.assertLess(read_var, -15.0)
         self.assertIsNone(worship_ctc.compute_var_db(vox[:8000], vox[:8000], sr=sr))
 
-        # Recency ramp is mean-1.0 and strictly increasing toward newest frame
-        ramp = worship_ctc._recency_ramp(288, alpha=1.0)
-        self.assertEqual(ramp.shape, (288, 1))
-        self.assertAlmostEqual(float(np.mean(ramp)), 1.0, places=5)
-        self.assertGreater(float(ramp[-1, 0]), float(ramp[0, 0]) * 2.5)
-
-        # Dual-head scoring emits trkUv/trkBp/trkBias, bpT6, and onUv/onBp/onBias without altering primary fields
+        # Primary soft-PMI + trailing 6.0 s bpT6 scoring (regressive trk/on heads removed)
         sc = worship_ctc.WorshipCtcScorer(threads=1, bias_cache_path="")
         sc.sess = object()  # bypass lazy load()
         sc.id2t = {i: f"t{i}" for i in range(10)}
         sc.t2i = {v: k for k, v in sc.id2t.items()}
         sc.songs = [{
             "song": 0, "slide": 0, "group": 0, "isChorus": True,
-            "fg": [[1], [2], [3]], "lgs": [], "on_fg": [[1], [2]],
-            "bias": 0.123, "trkBias": 0.045, "onBias": 0.012,
-            "fg_idx": 0, "lg_idxs": [], "on_idx": 0,
+            "fg": [[1], [2], [3]], "lgs": [],
+            "bias": 0.123,
+            "fg_idx": 0, "lg_idxs": [],
         }]
         sc._batch = {
             "Q": 1, "L_max": 3,
             "gidx": np.array([[0, 1, 2]], dtype=np.int32),
             "lens": np.array([3], dtype=np.int32),
             "grp_list": [[1], [2], [3]],
-        }
-        sc._on_batch = {
-            "Q": 1, "L_max": 2,
-            "gidx": np.array([[0, 1]], dtype=np.int32),
-            "lens": np.array([2], dtype=np.int32),
-            "grp_list": [[1], [2]],
         }
         lp = np.full((220, 257), -8.0, dtype=np.float32)
         lp[:, 256] = -0.1
@@ -400,12 +406,12 @@ class VocalIsoTests(unittest.TestCase):
         )
         self.assertEqual(len(res["scores"]), 1)
         row = res["scores"][0]
-        for k in ("uv", "bp", "bias", "trkUv", "trkBp", "trkBias", "bpT6", "onUv", "onBp", "onBias"):
+        for k in ("uv", "bp", "bias", "bpT6"):
             self.assertIn(k, row)
             self.assertTrue(np.isfinite(row[k]))
+        for k in ("trkUv", "trkBp", "trkBias", "onUv", "onBp", "onBias"):
+            self.assertNotIn(k, row)
         self.assertAlmostEqual(row["bias"], 0.123, places=3)
-        self.assertAlmostEqual(row["trkBias"], 0.045, places=3)
-        self.assertAlmostEqual(row["onBias"], 0.012, places=3)
         self.assertAlmostEqual(res["uvBlank"], 0.91, places=3)
         self.assertEqual(res["uvText"], "test")
 
@@ -429,6 +435,137 @@ class VocalIsoTests(unittest.TestCase):
         fr_dup, lt_dup = worship_ctc.compute_logband_2hz_tail(wav, t_end=6.0, last_t=lt1, max_frames=4)
         self.assertEqual(fr_dup, [])
         self.assertEqual(lt_dup, lt1)
+
+    def test_uvr_gain_norm_and_physical_core_count(self):
+        import os
+        from unittest import mock
+        import numpy as np
+        import stream_asr
+        import vocal_iso
+
+        # Physical core detection returns sane positive count <= logical CPUs
+        phys = stream_asr._get_physical_core_count()
+        self.assertGreaterEqual(phys, 1)
+        self.assertLessEqual(phys, os.cpu_count() or 1)
+
+        # Quiet signal (-34 dBFS) gets boosted toward -18 dBFS, never exceeding -1 dBFS peak or +24 dB
+        t = np.arange(16000, dtype=np.float32) / 16000.0
+        quiet = (0.02 * np.sqrt(2.0) * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+        g_q, rms_q, _ = vocal_iso._compute_uvr_gain(quiet)
+        self.assertGreater(g_q, 4.0)
+        self.assertLessEqual(g_q, 16.0)
+        self.assertLess(rms_q, -30.0)
+
+        # Loud normal-level signal (-14 dBFS) is NEVER attenuated (g == 1.0 exact)
+        loud = (0.20 * np.sqrt(2.0) * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+        g_l, _, _ = vocal_iso._compute_uvr_gain(loud)
+        self.assertEqual(g_l, 1.0)
+
+        # IncrementalUvrBuffer rescales raw stem back by 1/g so amplitude matches un-gained input
+        inc = vocal_iso.IncrementalUvrBuffer(sr=16000, max_step_sec=4.6)
+        seen_peaks = []
+
+        def fake_uvr(sep, x, sr=16000):
+            seen_peaks.append(float(np.max(np.abs(x))))
+            return np.asarray(x, dtype=np.float32) * 0.5
+
+        with mock.patch.object(vocal_iso, "_raw_uvr_16k", side_effect=fake_uvr):
+            win = np.tile(quiet, 12)[: int(11.5 * 16000)]
+            inc.isolate(object(), win, 11.5)
+            self.assertGreater(seen_peaks[-1], float(np.max(np.abs(win))) * 4.0)
+            # Raw stem stays on original input amplitude scale (0.5x quiet)
+            self.assertAlmostEqual(float(np.max(np.abs(inc.last_raw_stem()))), float(np.max(np.abs(win))) * 0.5, places=4)
+            self.assertGreater(inc.last_stats()["uvGainDb"], 10.0)
+            # Step <= 4.6 s uses incremental 5.5 s chunk; gap > 4.6 s resets cleanly to full 11.5 s
+            seen_lens = []
+            def fake_uvr_len(sep, x, sr=16000):
+                seen_lens.append(len(x))
+                return np.asarray(x, dtype=np.float32) * 0.5
+            with mock.patch.object(vocal_iso, "_raw_uvr_16k", side_effect=fake_uvr_len):
+                inc.isolate(object(), win, 11.5 + 3.2)
+                self.assertEqual(seen_lens[-1], int(round(5.8 * 16000)))
+                inc.isolate(object(), win, 11.5 + 3.2 + 5.0)
+                self.assertEqual(seen_lens[-1], len(win))
+
+    def test_parallel_recovers_ml_when_zipformer_hallucinates_english_but_parakeet_empty(self):
+        import concurrent.futures
+        import numpy as np
+        ml_calls = []
+
+        def _en_empty(a, t):
+            return "", 0.05
+
+        def _ml_ok(a):
+            ml_calls.append(1)
+            return "ml_recovered", 0.04
+
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+        res = stream_asr.ml_service_decode_utterance(
+            np.zeros(16000 * 3, dtype=np.float32),
+            "I FOUND IT YOU WOULD BE THE LEND US AVOID YOU",
+            _en_empty, _ml_ok,
+            pool, 0.0, 0.0, 3.0, True, 1.5, False, "",
+        )
+        pool.shutdown(wait=True)
+        self.assertEqual(len(ml_calls), 1)
+        self.assertEqual(res["alt_text"], "ml_recovered")
+        self.assertEqual(res["route"], "both")
+
+    def test_incremental_uvr_single_chunk_only_prevents_full_reset_loop(self):
+        from unittest import mock
+        import numpy as np
+        import vocal_iso
+
+        sr = 16000
+        inc = vocal_iso.IncrementalUvrBuffer(sr=sr, chunk_core_sec=5.5, rpad_sec=0.30, fade_sec=0.25, max_step_sec=4.95)
+        win = (0.2 * np.sin(2 * np.pi * 440.0 * np.arange(int(11.5 * sr), dtype=np.float32) / sr)).astype(np.float32)
+        seen_lens = []
+
+        def fake_uvr(sep, x, sr=16000):
+            seen_lens.append(len(x))
+            return np.asarray(x, dtype=np.float32) * 0.5
+
+        with mock.patch.object(vocal_iso, "_raw_uvr_16k", side_effect=fake_uvr):
+            # 1. Cold start under single_chunk_only=True must run exactly 1 chunk (<= core_n + rpad_n)
+            out1, _ = inc.isolate(object(), win, 11.5, single_chunk_only=True)
+            self.assertEqual(len(out1), len(win))
+            self.assertEqual(seen_lens[-1], int(round(5.8 * sr)))
+            self.assertFalse(inc.last_stats()["uvFull"])
+            # 2. Normal incremental hop (2.2s <= 4.95s) stays 1 chunk
+            out2, _ = inc.isolate(object(), win, 11.5 + 2.2, single_chunk_only=True)
+            self.assertEqual(len(out2), len(win))
+            self.assertEqual(seen_lens[-1], int(round(5.8 * sr)))
+            self.assertFalse(inc.last_stats()["uvFull"])
+            # 3. Large gap (6.6s > 4.95s, e.g. dropped K=2 hop) MUST stay 1 chunk instead of 2-chunk uvFull loop
+            out3, _ = inc.isolate(object(), win, 11.5 + 2.2 + 6.6, single_chunk_only=True)
+            self.assertEqual(len(out3), len(win))
+            self.assertEqual(seen_lens[-1], int(round(5.8 * sr)))
+            self.assertFalse(inc.last_stats()["uvFull"])
+            # 4. Subsequent incremental hop resumes cleanly with 1 chunk
+            out4, _ = inc.isolate(object(), win, 11.5 + 2.2 + 6.6 + 2.2, single_chunk_only=True)
+            self.assertEqual(len(out4), len(win))
+            self.assertEqual(seen_lens[-1], int(round(5.8 * sr)))
+            self.assertFalse(inc.last_stats()["uvFull"])
+            # 5. Fast-CPU mode (single_chunk_only=False) still performs full 11.5s reset on large gap
+            out5, _ = inc.isolate(object(), win, 11.5 + 2.2 + 6.6 + 2.2 + 6.6, single_chunk_only=False)
+            self.assertEqual(len(out5), len(win))
+            self.assertEqual(seen_lens[-1], len(win))
+            self.assertTrue(inc.last_stats()["uvFull"])
+
+    def test_downsample_to_16k_rejects_above_nyquist_aliasing(self):
+        import numpy as np
+        import audio_sources
+
+        for sr in (44100, 48000):
+            t = np.arange(sr, dtype=np.float32) / sr
+            hi = 0.5 * np.sin(2 * np.pi * 12000.0 * t)
+            out_hi = audio_sources.downsample_to_16k(hi, sr, 16000)
+            self.assertEqual(len(out_hi), 16000)
+            self.assertLess(float(np.sqrt(np.mean(out_hi ** 2))), 0.005)
+            lo = 0.5 * np.sin(2 * np.pi * 440.0 * t)
+            out_lo = audio_sources.downsample_to_16k(lo, sr, 16000)
+            ref = 0.5 * np.sin(2 * np.pi * 440.0 * (np.arange(16000, dtype=np.float32) / 16000.0))
+            self.assertLess(float(np.sqrt(np.mean((out_lo - ref) ** 2))), 0.005)
 
 
 if __name__ == "__main__":

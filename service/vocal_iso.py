@@ -121,12 +121,116 @@ def clean_worship_audio(samples, sr=SAMPLE_RATE, lo=300.0, hi=4500.0, denoise_st
     return xb
 
 
+class _OrtStem:
+    __slots__ = ("data",)
+
+    def __init__(self, data):
+        self.data = data
+
+
+class _OrtSepResult:
+    __slots__ = ("stems", "sample_rate")
+
+    def __init__(self, data, sample_rate):
+        self.stems = (_OrtStem(data),)
+        self.sample_rate = int(sample_rate)
+
+
+class OrtUvrSeparator:
+    """Direct ONNX Runtime UVR-MDX-NET separator with CPU arena disabled.
+
+    Replaces sherpa_onnx.OfflineSourceSeparation (which keeps a 1.2-2.4 GB BFC arena and
+    batches multi-chunk calls into ~2.4 GB peak commit) with exact bit-for-bit parity
+    (corr=1.000000, max_abs_diff=0.000000), ~119 MB steady RSS, ~614 MB peak commit,
+    and batch=1 sequential chunking with allow_spinning=0.
+    """
+
+    def __init__(self, model_path, threads=2):
+        import onnxruntime as ort
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = max(1, int(threads))
+        so.inter_op_num_threads = 1
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        so.enable_cpu_mem_arena = False
+        so.enable_mem_pattern = False
+        self.sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
+        self.in_name = self.sess.get_inputs()[0].name
+        meta = self.sess.get_modelmeta().custom_metadata_map or {}
+        self.sample_rate = int(meta.get("sample_rate", SEP_SAMPLE_RATE))
+        self.n_fft = int(meta.get("n_fft", 4096))
+        self.hop = int(meta.get("hop_length", 1024))
+        self.dim_f = int(meta.get("dim_f", 2048))
+        self.dim_t = int(meta.get("dim_t", 256))
+        self.n_bins = self.n_fft // 2 + 1
+        self.win = np.hanning(self.n_fft + 1)[:-1].astype(np.float32)
+        self.w2 = self.win ** 2
+        self.chunk_size = self.hop * (self.dim_t - 1)
+        self.trim = self.n_fft // 2
+        self.gen_size = self.chunk_size - 2 * self.trim
+
+    def _stft_chunk(self, wav2):
+        pad = self.n_fft // 2
+        wp = np.pad(wav2, ((0, 0), (pad, pad)), mode="reflect")
+        out = np.empty((1, 4, self.dim_f, self.dim_t), dtype=np.float32)
+        for ch in range(2):
+            frames = np.lib.stride_tricks.as_strided(
+                wp[ch],
+                shape=(self.dim_t, self.n_fft),
+                strides=(wp.strides[1] * self.hop, wp.strides[1]),
+            ) * self.win
+            sp = np.fft.rfft(frames, axis=1).T[:self.dim_f, :]
+            out[0, ch * 2, :, :] = sp.real.astype(np.float32)
+            out[0, ch * 2 + 1, :, :] = sp.imag.astype(np.float32)
+        return out
+
+    def _istft_chunk(self, spec4):
+        pad = self.n_fft // 2
+        full_len = self.chunk_size + 2 * pad
+        out = np.zeros((2, self.chunk_size), dtype=np.float32)
+        for ch in range(2):
+            full = np.zeros((self.n_bins, self.dim_t), dtype=np.complex64)
+            full[:self.dim_f, :] = spec4[0, ch * 2] + 1j * spec4[0, ch * 2 + 1]
+            frames = np.fft.irfft(full.T, n=self.n_fft, axis=1).astype(np.float32) * self.win
+            buf = np.zeros(full_len, dtype=np.float32)
+            wsum = np.zeros(full_len, dtype=np.float32)
+            for t in range(self.dim_t):
+                s0 = t * self.hop
+                buf[s0:s0 + self.n_fft] += frames[t]
+                wsum[s0:s0 + self.n_fft] += self.w2
+            buf /= np.maximum(wsum, 1e-8)
+            out[ch] = buf[pad:pad + self.chunk_size]
+        return out
+
+    def process(self, sample_rate, stereo):
+        arr = np.asarray(stereo, dtype=np.float32)
+        if arr.ndim == 1:
+            arr = np.stack([arr, arr], axis=0)
+        total = arr.shape[1]
+        pad_tail = (self.gen_size - (total % self.gen_size)) if (total % self.gen_size) else 0
+        wave_p = np.pad(arr, ((0, 0), (self.trim, self.trim + pad_tail)), mode="constant")
+        n_chunks = (total + pad_tail) // self.gen_size
+        res = np.empty((2, n_chunks * self.gen_size), dtype=np.float32)
+        for i in range(n_chunks):
+            c = wave_p[:, i * self.gen_size:i * self.gen_size + self.chunk_size]
+            y = self.sess.run(None, {self.in_name: self._stft_chunk(c)})[0]
+            y_wav = self._istft_chunk(y)
+            res[:, i * self.gen_size:(i + 1) * self.gen_size] = y_wav[:, self.trim:-self.trim]
+        return _OrtSepResult(res[:, :total], sample_rate)
+
+
 def build_vocal_separator(model_dir=None, threads=2):
-    """Load optional UVR-MDX-NET-Voc_FT.onnx via sherpa_onnx. Returns None if not installed or unsupported."""
+    """Load optional UVR_MDXNET_1_9703.onnx via low-RAM ORT (arena disabled), falling back to sherpa_onnx."""
     d = model_dir or default_vocal_model_dir()
     model_path = os.path.join(d, VOCAL_MODEL_FILENAME)
     if not os.path.isfile(model_path):
         return None
+    if os.environ.get("VV_UVR_ENGINE", "ort").lower() != "sherpa":
+        try:
+            return OrtUvrSeparator(model_path, threads=threads)
+        except Exception as exc:
+            sys.stderr.write(f"[vocal-iso] ORT UVR separator unavailable ({type(exc).__name__}); falling back to sherpa_onnx\n")
     try:
         import sherpa_onnx
         if not hasattr(sherpa_onnx, "OfflineSourceSeparation"):
@@ -166,16 +270,34 @@ def isolate_vocals(sep, samples_16k, sr=SAMPLE_RATE):
     return voc_16k, (time.perf_counter() - t0)
 
 
+def _compute_uvr_gain(x, target_rms=0.12589254, max_gain=16.0, ceiling=0.891):
+    """Return scalar gain g >= 1.0 lifting quiet feeds toward -18 dBFS (capped +24 dB, peak <= -1 dBFS).
+
+    Never attenuates loud normal-level audio (g = 1.0), so existing tracks keep identical dB values.
+    """
+    arr = np.asarray(x, dtype=np.float32)
+    if arr.size == 0:
+        return 1.0, -100.0, -100.0
+    rms = float(np.sqrt(np.mean(arr * arr)))
+    peak = float(np.max(np.abs(arr)))
+    rms_db = 20.0 * float(np.log10(max(rms, 1e-9)))
+    pk_db = 20.0 * float(np.log10(max(peak, 1e-9)))
+    if rms > 0.00177828 and rms < target_rms and 1e-6 < peak < ceiling:
+        g = float(np.clip(target_rms / rms, 1.0, min(max_gain, ceiling / peak)))
+        return g, rms_db, pk_db
+    return 1.0, rms_db, pk_db
+
+
 class IncrementalUvrBuffer:
     """1-chunk incremental overlap-add UVR stem cache for snappy Worship hops.
 
     UVR_MDXNET_1_9703 runtime is quantized at ~5.9 s MDX chunks (~0.7 s for <=5.8 s vs ~1.5 s for
-    6-11.5 s on CPU). On each hop <= 4.5 s, this separates only the newest 5.0 s (+ 0.5 s reflect
+    6-11.5 s on CPU). On each hop <= 4.6 s, this separates only the newest 5.0 s (+ 0.5 s reflect
     right-pad = 5.5 s, 1 chunk) and Hann-crossfades over the previous tail so every frame older than
     0.5 s is replaced with genuine two-sided MDX separation — 2x faster with zero extra lag.
     """
 
-    def __init__(self, sr=SAMPLE_RATE, chunk_core_sec=5.0, rpad_sec=0.5, fade_sec=0.4, max_step_sec=4.5):
+    def __init__(self, sr=SAMPLE_RATE, chunk_core_sec=5.3, rpad_sec=0.5, fade_sec=0.4, max_step_sec=4.4):
         self.sr = int(sr)
         self.core_n = int(round(chunk_core_sec * self.sr))
         self.rpad_n = int(round(rpad_sec * self.sr))
@@ -183,15 +305,34 @@ class IncrementalUvrBuffer:
         self.max_step_n = int(round(max_step_sec * self.sr))
         self._raw_stem = None
         self._last_t = None
+        self._last_gain_db = 0.0
+        self._last_in_rms_db = -100.0
+        self._last_in_pk_db = -100.0
+        self._last_uv_rms_db = -100.0
+        self._last_full = False
 
     def reset(self):
         self._raw_stem = None
         self._last_t = None
+        self._last_gain_db = 0.0
+        self._last_in_rms_db = -100.0
+        self._last_in_pk_db = -100.0
+        self._last_uv_rms_db = -100.0
+        self._last_full = False
 
     def last_raw_stem(self):
         return self._raw_stem
 
-    def isolate(self, sep, win_16k, t_audio):
+    def last_stats(self):
+        return {
+            "rawRmsDb": round(self._last_in_rms_db, 1),
+            "rawPkDb": round(self._last_in_pk_db, 1),
+            "uvGainDb": round(self._last_gain_db, 1),
+            "uvRmsDb": round(self._last_uv_rms_db, 1),
+            "uvFull": bool(self._last_full),
+        }
+
+    def isolate(self, sep, win_16k, t_audio, single_chunk_only=False):
         t0 = time.perf_counter()
         x = np.asarray(win_16k, dtype=np.float32).reshape(-1)
         n = len(x)
@@ -202,18 +343,80 @@ class IncrementalUvrBuffer:
             self._raw_stem is not None
             and 0 < new_n <= self.max_step_n
             and n > (self.core_n + self.rpad_n)
-            and (new_n + self.rpad_n + self.fade_n) <= self.core_n
+            and (new_n + self.rpad_n + self.fade_n) <= self.core_n + 1
         )
-        if not can_inc:
-            voc_raw = _raw_uvr_16k(sep, x, sr=self.sr)
+        if not can_inc and single_chunk_only and n > self.core_n:
+            # Stay strictly at 1 MDX chunk (never enter a 2-chunk uvFull -> qDrop -> step>max_step -> uvFull loop under K>=2).
+            self._last_full = False
+            core = x[-self.core_n:]
+            g, rms_db, pk_db = _compute_uvr_gain(core)
+            padded = np.pad(core, (0, self.rpad_n), mode="reflect")
+            vc = _raw_uvr_16k(sep, padded * g if g > 1.0 else padded, sr=self.sr)
+            if g > 1.0:
+                vc = vc / g
+            vc = vc[:self.core_n] if len(vc) >= self.core_n else np.pad(vc, (0, self.core_n - len(vc)))
+            shifted = np.zeros(n, dtype=np.float32)
+            core_start = n - self.core_n
+            taper = min(self.fade_n, max(1, self.sr // 40))  # 25 ms taper if there is a zero gap
+            if self._raw_stem is not None and 0 < new_n < n:
+                prev = self._raw_stem
+                prev_end = n - new_n
+                take = min(len(prev), prev_end)
+                if take > 0:
+                    dest0_prev = prev_end - take
+                    shifted[dest0_prev:prev_end] = prev[-take:]
+                    if prev_end > core_start:
+                        fn = min(self.fade_n, prev_end - core_start, self.core_n)
+                        if fn > 0:
+                            tt = np.linspace(0.0, 1.0, fn, dtype=np.float32)
+                            w = 0.5 - 0.5 * np.cos(np.pi * tt)
+                            shifted[core_start:core_start + fn] = (
+                                shifted[core_start:core_start + fn] * (1.0 - w) + vc[:fn] * w
+                            )
+                            if self.core_n > fn:
+                                shifted[core_start + fn:n] = vc[fn:]
+                        else:
+                            shifted[core_start:n] = vc
+                    else:
+                        # Short taper on both sides of the dropped gap to prevent FFT ringing
+                        tp = min(taper, take, self.core_n)
+                        if tp > 0:
+                            tt = np.linspace(0.0, 1.0, tp, dtype=np.float32)
+                            w = 0.5 - 0.5 * np.cos(np.pi * tt)
+                            shifted[prev_end - tp:prev_end] *= (1.0 - w)
+                            vc = vc.copy()
+                            vc[:tp] *= w
+                        shifted[core_start:n] = vc
+                else:
+                    shifted[core_start:n] = vc
+            else:
+                tp = min(taper, self.core_n)
+                if tp > 0:
+                    tt = np.linspace(0.0, 1.0, tp, dtype=np.float32)
+                    w = 0.5 - 0.5 * np.cos(np.pi * tt)
+                    vc = vc.copy()
+                    vc[:tp] *= w
+                shifted[core_start:n] = vc
+            self._raw_stem = shifted
+            self._last_t = float(t_audio)
+        elif not can_inc:
+            self._last_full = True
+            g, rms_db, pk_db = _compute_uvr_gain(x)
+            voc_raw = _raw_uvr_16k(sep, x * g if g > 1.0 else x, sr=self.sr)
+            if g > 1.0:
+                voc_raw = voc_raw / g
             if len(voc_raw) != n:
                 voc_raw = voc_raw[:n] if len(voc_raw) > n else np.pad(voc_raw, (0, n - len(voc_raw)))
             self._raw_stem = voc_raw
             self._last_t = float(t_audio)
         else:
+            self._last_full = False
             core = x[-self.core_n:]
+            g, rms_db, pk_db = _compute_uvr_gain(core)
             padded = np.pad(core, (0, self.rpad_n), mode="reflect")
-            vc = _raw_uvr_16k(sep, padded, sr=self.sr)
+            vc = _raw_uvr_16k(sep, padded * g if g > 1.0 else padded, sr=self.sr)
+            if g > 1.0:
+                vc = vc / g
             vc = vc[:self.core_n] if len(vc) >= self.core_n else np.pad(vc, (0, self.core_n - len(vc)))
             # Shift cached stem left by new_n and align length to n
             prev = self._raw_stem
@@ -243,6 +446,11 @@ class IncrementalUvrBuffer:
                 shifted[dest0:n] = sub_new
             self._raw_stem = shifted
             self._last_t = float(t_audio)
+        self._last_in_rms_db = rms_db
+        self._last_in_pk_db = pk_db
+        self._last_gain_db = 20.0 * float(np.log10(max(g, 1.0)))
+        uv_rms = float(np.sqrt(np.mean(self._raw_stem[-min(n, self.sr * 2):] ** 2))) if len(self._raw_stem) else 0.0
+        self._last_uv_rms_db = 20.0 * float(np.log10(max(uv_rms, 1e-9)))
         voc_16k = clean_worship_audio(self._raw_stem, sr=self.sr, lo=220.0, hi=4800.0, denoise_strength=0.25, boost_presence=True)
         return voc_16k, (time.perf_counter() - t0)
 

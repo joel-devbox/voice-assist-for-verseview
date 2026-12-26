@@ -31,17 +31,18 @@ class AudioSourceError(RuntimeError):
 
 
 def downsample_to_16k(raw_chunk: np.ndarray, capture_sr: int, target_sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Bandlimited FFT downsampler to 16 kHz (rejects >8 kHz aliasing vs np.interp/boxcar)."""
     if capture_sr == target_sr or len(raw_chunk) == 0:
         return raw_chunk.astype(np.float32, copy=False)
-    if capture_sr % target_sr == 0:
-        factor = capture_sr // target_sr
-        n = len(raw_chunk) // factor
-        if n > 0:
-            return raw_chunk[: n * factor].reshape(n, factor).mean(axis=1).astype(np.float32)
-    target_len = max(1, int(round(len(raw_chunk) * target_sr / float(capture_sr))))
-    xp = np.linspace(0.0, 1.0, len(raw_chunk), endpoint=False)
-    x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
-    return np.interp(x_new, xp, raw_chunk).astype(np.float32)
+    arr = np.asarray(raw_chunk, dtype=np.float64)
+    n_in = len(arr)
+    n_out = max(1, int(round(n_in * float(target_sr) / float(capture_sr))))
+    spec = np.fft.rfft(arr)
+    out_bins = n_out // 2 + 1
+    out_spec = np.zeros(out_bins, dtype=np.complex128)
+    k = min(len(spec), out_bins)
+    out_spec[:k] = spec[:k]
+    return (np.fft.irfft(out_spec, n=n_out) * (float(n_out) / float(n_in))).astype(np.float32)
 
 
 class AudioSource(ABC):

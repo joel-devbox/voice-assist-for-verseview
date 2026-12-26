@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import numpy as np
 
@@ -118,15 +119,6 @@ def compute_soft_pmi(logprobs, eps=1e-3):
     """
     v = np.log(np.exp(np.asarray(logprobs, dtype=np.float32)) + np.float32(eps))
     return v - v.mean(axis=0, keepdims=True)
-
-
-def _recency_ramp(T, alpha=1.0):
-    """Normalized exponential recency ramp (mean=1.0) favoring newest CTC frames."""
-    if T <= 1 or alpha <= 0.0:
-        return None
-    tau = np.arange(T, dtype=np.float32)
-    w = np.exp(-np.float32(alpha) * (np.float32(T - 1) - tau) / np.float32(T - 1))
-    return (w / np.mean(w)).astype(np.float32)[:, None]
 
 
 def compute_var_db(raw_wav, uv_raw_wav, sr=SAMPLE_RATE, tail_sec=2.0):
@@ -286,22 +278,17 @@ class WorshipCtcScorer:
         self.eq = {}
         self.max_tok_len = 1
         self.syn_em = []
-        self.syn_em_trk = []
         self._prior_sig = ""
         self._bias_cache = {}
         self._bias_cache_loaded = False
         self.songs = []       # prepared slide records
         self._batch = None    # grouped batched Viterbi arrays
-        self._on_batch = None # onset-aligned 45% batch for trailing 3.5 s suffix Q
         self._songs_sig = ""
         self._stay_pen = 0.15
         self._onset_boost = 1.0
         self._eps = 1e-3
-        self._trk_stay_pen = 0.05
-        self._trk_eps = 5e-3
-        self._trk_ramp_alpha = 1.0
-        self._onset_frames = 88  # trailing 3.5 s @ 25 Hz
         self._agg_mode = "mean"
+        self._infer_lock = threading.Lock()
         self.last_load_stats = {}
 
     def load(self):
@@ -321,10 +308,14 @@ class WorshipCtcScorer:
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = self.threads
             opts.inter_op_num_threads = 1
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
             try:
                 opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
             except Exception:
                 pass
+            opts.enable_cpu_mem_arena = False
+            opts.enable_mem_pattern = True
             self.sess = ort.InferenceSession(model_path, sess_options=opts, providers=["CPUExecutionProvider"])
             t1 = time.perf_counter()
             self._load_tokens(tok_path)
@@ -401,11 +392,10 @@ class WorshipCtcScorer:
 
     def _build_syn_cohort(self, seed=7, rho=0.65, n_clips=12, frames=288):
         """Generate vectorized AR(1) synthetic soft-PMI emissions from 4.7 KB summary stats (no audio)."""
-        if self.syn_em and self.syn_em_trk:
+        if self.syn_em:
             return 0.0
         if not os.path.isfile(self.prior_path):
             self.syn_em = []
-            self.syn_em_trk = []
             return 0.0
         t0 = time.perf_counter()
         try:
@@ -415,12 +405,10 @@ class WorshipCtcScorer:
             sd = np.asarray(pr["sd"], dtype=np.float32)
             if len(mu) != 257 or len(sd) != 257:
                 self.syn_em = []
-                self.syn_em_trk = []
                 return 0.0
         except Exception as exc:
             sys.stderr.write(f"[worship-ctc] Could not read prior {self.prior_path}: {exc}\n")
             self.syn_em = []
-            self.syn_em_trk = []
             return 0.0
         rng = np.random.default_rng(seed)
         s = float(np.sqrt(1.0 - rho * rho))
@@ -431,7 +419,6 @@ class WorshipCtcScorer:
             x[:, t, :] = rho * x[:, t - 1, :] + s * eps[:, t, :]
         raw = [mu[None, :] + sd[None, :] * x[k] for k in range(n_clips)]
         self.syn_em = [compute_soft_pmi(r, eps=self._eps) for r in raw]
-        self.syn_em_trk = [compute_soft_pmi(r, eps=self._trk_eps) for r in raw]
         return (time.perf_counter() - t0) * 1000.0
 
     def _load_tokens(self, tok_path):
@@ -512,40 +499,11 @@ class WorshipCtcScorer:
             gidx[q, :len(seq)] = seq
         return {"Q": Q, "L_max": L_max, "gidx": gidx, "lens": lens, "grp_list": grp_list}
 
-    def _build_onset_batch(self, records):
-        if not records:
-            return None
-        grp_map = {}
-        grp_list = []
-
-        def gid(grp):
-            k = tuple(grp)
-            idx = grp_map.get(k)
-            if idx is None:
-                idx = len(grp_list)
-                grp_map[k] = idx
-                grp_list.append(grp)
-            return idx
-
-        seqs = []
-        for rec in records:
-            rec["on_idx"] = len(seqs)
-            fg = rec["on_fg"]
-            seqs.append([gid(g) for g in fg])
-        Q = len(seqs)
-        L_max = max(len(s) for s in seqs)
-        gidx = np.zeros((Q, L_max), dtype=np.int32)
-        lens = np.array([len(s) for s in seqs], dtype=np.int32)
-        for q, seq in enumerate(seqs):
-            gidx[q, :len(seq)] = seq
-        return {"Q": Q, "L_max": L_max, "gidx": gidx, "lens": lens, "grp_list": grp_list}
-
     def set_songs(self, raw_songs):
         """Prepare token groups and cached synthetic per-slide bias once per Worship event load."""
         if not raw_songs:
             self.songs = []
             self._batch = None
-            self._on_batch = None
             self._songs_sig = ""
             return 0
         sig = json.dumps(raw_songs, ensure_ascii=False, sort_keys=True)
@@ -569,10 +527,7 @@ class WorshipCtcScorer:
                 lt = [x for x in lt if len(x) >= 6]
                 fg = self._to_groups(ft)
                 lgs = [self._to_groups(x) for x in lt]
-                on_fg = fg[:max(5, int(round(len(fg) * 0.45)))]
                 ckey = self._slide_cache_key(fg, lgs)
-                tkey = self._slide_cache_key(fg, lgs, stay_pen=self._trk_stay_pen, eps=self._trk_eps)
-                okey = self._slide_cache_key(on_fg, [], stay_pen=self._stay_pen, eps=self._eps, tag="on88")
                 rec = {
                     "song": int(s_idx),
                     "slide": int(sl.get("index", 0)),
@@ -580,31 +535,14 @@ class WorshipCtcScorer:
                     "isChorus": bool(sl.get("isChorus", False)),
                     "fg": fg,
                     "lgs": lgs,
-                    "on_fg": on_fg,
                     "cacheKey": ckey,
-                    "trkCacheKey": tkey,
-                    "onCacheKey": okey,
                     "bias": 0.0,
-                    "trkBias": 0.0,
-                    "onBias": 0.0,
                 }
-                miss = False
                 if ckey in self._bias_cache:
                     rec["bias"] = self._bias_cache[ckey]
-                else:
-                    miss = True
-                if tkey in self._bias_cache:
-                    rec["trkBias"] = self._bias_cache[tkey]
-                else:
-                    miss = True
-                if okey in self._bias_cache:
-                    rec["onBias"] = self._bias_cache[okey]
-                else:
-                    miss = True
-                if miss:
-                    missing.append(rec)
-                else:
                     cache_hits += 1
+                else:
+                    missing.append(rec)
                 prepared.append(rec)
         syn_ms = 0.0
         bias_ms = 0.0
@@ -613,7 +551,6 @@ class WorshipCtcScorer:
             t_b = time.perf_counter()
             if self.syn_em:
                 miss_batch = self._build_batch(missing)
-                miss_on_batch = self._build_onset_batch(missing)
                 per_clip = [
                     aggregate_slide_scores(
                         batch_viterbi_scores(em, miss_batch, self._stay_pen, self._onset_boost),
@@ -623,51 +560,16 @@ class WorshipCtcScorer:
                     for em in self.syn_em
                 ]
                 means = np.mean(per_clip, axis=0)
-                trk_means = (
-                    np.mean(
-                        [
-                            aggregate_slide_scores(
-                                batch_viterbi_scores(em, miss_batch, self._trk_stay_pen, self._onset_boost),
-                                missing,
-                                self._agg_mode,
-                            )
-                            for em in self.syn_em_trk
-                        ],
-                        axis=0,
-                    )
-                    if self.syn_em_trk
-                    else means
-                )
-                on_means = (
-                    np.mean(
-                        [
-                            batch_viterbi_scores(
-                                em[-self._onset_frames:], miss_on_batch, self._stay_pen, 1.0
-                            )
-                            for em in self.syn_em
-                        ],
-                        axis=0,
-                    )
-                    if miss_on_batch is not None
-                    else means
-                )
                 for i, rec in enumerate(missing):
                     val = float(means[i])
-                    tval = float(trk_means[i])
-                    oval = float(on_means[i])
                     rec["bias"] = val
-                    rec["trkBias"] = tval
-                    rec["onBias"] = oval
                     self._bias_cache[rec["cacheKey"]] = val
-                    self._bias_cache[rec["trkCacheKey"]] = tval
-                    self._bias_cache[rec["onCacheKey"]] = oval
                 self._save_bias_cache()
             bias_ms = (time.perf_counter() - t_b) * 1000.0
             if syn_ms > 0:
                 self.last_load_stats["synMs"] = round(syn_ms, 1)
-        # Build final batch AFTER miss_batch so rec["fg_idx"]/["lg_idxs"]/["on_idx"] always index final batches!
+        # Build final batch AFTER miss_batch so rec["fg_idx"]/["lg_idxs"] always index final batch!
         batch = self._build_batch(prepared)
-        on_batch = self._build_onset_batch(prepared)
         total_ms = (time.perf_counter() - t0) * 1000.0
         self.last_load_stats["biasMs"] = round(bias_ms, 1)
         self.last_load_stats["setSongsMs"] = round(total_ms, 1)
@@ -679,7 +581,6 @@ class WorshipCtcScorer:
         )
         # Swap atomically so concurrent score_dual_branch() never observes half-prepared state
         self._batch = batch
-        self._on_batch = on_batch
         self.songs = prepared
         self._songs_sig = sig
         return len(prepared)
@@ -690,7 +591,22 @@ class WorshipCtcScorer:
     def infer_logprobs(self, wav_16k):
         """Run IndicConformer-ml once and return raw [T, 257] logprobs."""
         mel, length = compute_nemo_mel(wav_16k)
-        return self.sess.run(["logprobs"], {"audio_signal": mel, "length": length})[0][0]
+        with self._infer_lock:
+            return self.sess.run(["logprobs"], {"audio_signal": mel, "length": length})[0][0]
+
+    def decode_text_and_logprobs(self, wav_16k):
+        """Decode one 16 kHz utterance via ORT, returning (greedy_text, logprobs_or_None, elapsed_sec)."""
+        if wav_16k is None or len(wav_16k) < SAMPLE_RATE // 4:
+            return "", None, 0.0
+        audio = np.asarray(wav_16k, dtype=np.float32)
+        if float(np.max(np.abs(audio))) < 0.0015:
+            return "", None, 0.0
+        if self.sess is None and not self.load():
+            return "", None, 0.0
+        t0 = time.perf_counter()
+        lp = self.infer_logprobs(audio)
+        text = greedy_decode_ctc(lp, self.id2t)
+        return text, lp, time.perf_counter() - t0
 
     def score_dual_branch(
         self,
@@ -709,7 +625,6 @@ class WorshipCtcScorer:
         """
         songs = self.songs
         batch = self._batch
-        on_batch = self._on_batch
         if not songs or batch is None or not self.load():
             return None
         t0 = time.perf_counter()
@@ -748,28 +663,9 @@ class WorshipCtcScorer:
                 self._agg_mode,
             )
         )
-        # Zero-extra-ORT v7 dual-head tracking scores on the exact same full-11.5s Conformer output:
-        #   - trkUv/trkBp: eps=5e-3, stay_pen=0.05 WITH normalized exponential recency ramp (alpha=1.0)
-        #     -> lifts #2798 EX +8.2%, GRP +11-13%, d50 -> 1-5 s; #2364 EX +10-16%, d50 -> 3-5 s!
-        #   - bpT6: trailing 6.0 s slice of full 11.5 s bandpass output
-        #   - onUv/onBp/onBias: onset-aligned 45% of slide on trailing 3.5 s suffix Q (88 frames)
-        em_bp_t = compute_soft_pmi(lp_bp, eps=self._trk_eps)
-        w_bp = _recency_ramp(em_bp_t.shape[0], self._trk_ramp_alpha)
-        tb_arr = aggregate_slide_scores(
-            batch_viterbi_scores(em_bp_t * w_bp if w_bp is not None else em_bp_t, batch, self._trk_stay_pen, self._onset_boost),
-            songs,
-            self._agg_mode,
-        )
-        if em_uv is em_bp:
-            tu_arr = tb_arr
-        else:
-            em_uv_t = compute_soft_pmi(lp_uv, eps=self._trk_eps)
-            w_uv = _recency_ramp(em_uv_t.shape[0], self._trk_ramp_alpha)
-            tu_arr = aggregate_slide_scores(
-                batch_viterbi_scores(em_uv_t * w_uv if w_uv is not None else em_uv_t, batch, self._trk_stay_pen, self._onset_boost),
-                songs,
-                self._agg_mode,
-            )
+        # Emit primary soft-PMI (eps=1e-3, stay_pen=0.15, ramp=0.0) + trailing 6.0 s bpT6 only.
+        # Full 10-clip Dec 20 ablation showed the v7 trk (ramp=1.0, unaligned bias) + onset suffix
+        # heads crushed #2798 (EX 35.4% vs 48.3%, GRP 53.3% vs 73.2%, S3 0/43 vs 32/43, sw 76 vs 57).
         bp_t6_arr = (
             aggregate_slide_scores(
                 batch_viterbi_scores(em_bp[-150:], batch, self._stay_pen, self._onset_boost),
@@ -779,19 +675,6 @@ class WorshipCtcScorer:
             if em_bp.shape[0] >= 180
             else None
         )
-        on_b_arr = None
-        on_u_arr = None
-        if on_batch is not None and em_bp.shape[0] >= 120:
-            on_b_arr = batch_viterbi_scores(em_bp[-self._onset_frames:], on_batch, self._stay_pen, 1.0)
-            on_u_arr = (
-                on_b_arr
-                if em_uv is em_bp
-                else (
-                    batch_viterbi_scores(em_uv[-self._onset_frames:], on_batch, self._stay_pen, 1.0)
-                    if em_uv.shape[0] >= 120
-                    else on_b_arr
-                )
-            )
         scores = []
         for i, sl in enumerate(songs):
             row = {
@@ -802,16 +685,9 @@ class WorshipCtcScorer:
                 "uv": round(float(su_arr[i]), 5),
                 "bp": round(float(sb_arr[i]), 5),
                 "bias": round(float(sl["bias"]), 5),
-                "trkUv": round(float(tu_arr[i]), 5),
-                "trkBp": round(float(tb_arr[i]), 5),
-                "trkBias": round(float(sl.get("trkBias", 0.0)), 5),
             }
             if bp_t6_arr is not None:
                 row["bpT6"] = round(float(bp_t6_arr[i]), 5)
-            if on_b_arr is not None and on_u_arr is not None:
-                row["onUv"] = round(float(on_u_arr[i]), 5)
-                row["onBp"] = round(float(on_b_arr[i]), 5)
-                row["onBias"] = round(float(sl.get("onBias", 0.0)), 5)
             scores.append(row)
         return {
             "text": bp_text if len(bp_text) >= len(uv_text) else uv_text,

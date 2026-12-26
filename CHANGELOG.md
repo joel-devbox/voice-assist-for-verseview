@@ -2,6 +2,17 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.12] - 2026-12-26 (Pre-Release)
+### Added
+- **Single-worker interleaved `K=1/2` Worship scheduler (`service/stream_asr.py`, `service/vocal_iso.py`):** Latest-wins queue, physical-core thread sizing, Windows 11 EcoQoS opt-out while active, adaptive hop ladder `(1.5, 2.0, 2.2, 2.6 s)` with `uv_age_max <= 8.2 s`, `single_chunk_only=True` under `K >= 2` (eliminates `uvFull` reset spirals), UVR input gain normalization, and `sourceType`/`rssMb` JSONL logging.
+- **Unified ORT Malayalam runtime + opt-in 2-stage Bible-ref CTC spotter (`service/ml_ref_spotter.py`, `VV_ML_REF_SPOTTER=1`):** Shared `IndicConformer-ml` ORT session with `worship_ctc` and `ml_ref_spotter`, plus recovery when Zipformer hallucinates English while Parakeet is empty/non-English.
+- **Bandlimited FFT downsampler (`service/audio_sources.py`):** Eliminates above-Nyquist aliasing on 44.1/48 kHz WASAPI loopback and mic capture (`0.16–0.20 ms` per 200 ms frame).
+### Changed
+- **Major RAM reductions (`~500+ MB` saved):** Direct `batch=1` `OrtUvrSeparator` (CPU arena off), `WorshipCtcScorer` `enable_cpu_mem_arena=False`, `OPENBLAS_NUM_THREADS=1`, and trimmed/cleared `SongFollower` background index on `SongSession.stop()`.
+- **Hardened Worship tracking (`lib/songs/songCtcTracker.js`):** Small-N bottom-70% RMS `holdPeak` (`6 <= N <= 24`), `exitAfterSec` raised `24 -> 30 s`, repeated `uvSeqId` / dry-speech lock guards, and guarded attenuated-UVR BP-dominant fallback with planned `K=2` `uvCadence` BP unlock.
+### Verified
+- Real `i5-10310U` AC church-laptop field test: `23.8 min` Worship (`0` `qDrop`s across `536` hops at `2.6 s`, `dutyEma = 0.93/0.95`, `uvFull = 0`, `#2798` `111/111`, `0` vamp/prayer FP; disable Windows Audio Enhancements like Dolby on WASAPI loopback for clean UVR) and `78.9 min` Service (`decodeSec p50 = 0.585 s`, `qWait = 0.000 s`, `0` false explicit cards, `Psalm 73` spotter fired).
+
 ## [1.0.0-rc.11] - 2026-12-21 (Pre-Release)
 ### Added
 - **Decoupled `1.5 s` Worship CTC Fast Path + Async UVR Worker (`service/stream_asr.py`, `service/vocal_iso.py`):** 1-chunk `IncrementalUvrBuffer` (`5.0 s + 0.5 s` reflect right-pad), `session.intra_op.allow_spinning = "0"`, auto `4T/2T`, dynamic `6.0 s` solo probe, and `100 ms` thermal-relief pause (`decodeSec p50`: `1.782 s -> 0.340–0.349 s`, `5.2x` faster).

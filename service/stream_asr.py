@@ -26,6 +26,9 @@ import threading
 import time
 import wave
 
+# Prevent OpenBLAS from reserving ~640 MB of per-thread commit buffers on high-core CPUs.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 import numpy as np
 import sounddevice as sd
 
@@ -406,6 +409,41 @@ def _get_cpu_freq_mhz():
     except Exception:
         pass
     return None, None, None
+
+
+def _get_physical_core_count():
+    """Return physical CPU core count via Win32 GetLogicalProcessorInformationEx (zero dependencies)."""
+    logical = os.cpu_count() or 1
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetLogicalProcessorInformationEx.argtypes = [
+                wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)
+            ]
+            k32.GetLogicalProcessorInformationEx.restype = wintypes.BOOL
+            sz = wintypes.DWORD(0)
+            k32.GetLogicalProcessorInformationEx(0, None, ctypes.byref(sz))
+            if sz.value > 0:
+                buf = ctypes.create_string_buffer(sz.value)
+                if k32.GetLogicalProcessorInformationEx(0, buf, ctypes.byref(sz)):
+                    off = 0
+                    cores = 0
+                    raw = buf.raw
+                    while off + 8 <= sz.value:
+                        rel = int.from_bytes(raw[off:off + 4], "little")
+                        rsz = int.from_bytes(raw[off + 4:off + 8], "little")
+                        if rsz <= 0:
+                            break
+                        if rel == 0:
+                            cores += 1
+                        off += rsz
+                    if cores >= 1:
+                        return min(cores, logical)
+        except Exception:
+            pass
+    return max(1, (logical + 1) // 2) if logical >= 4 else max(1, logical)
 
 
 def _get_power_status():
@@ -2148,6 +2186,20 @@ def ml_service_decode_utterance(
                 r["ml_errors"] += 1
         elif want_ml:
             r["ml_skipped"], r["skip_reason"] = True, "deadline_ml_skipped"
+        elif (not is_clearly_english(r["text"])) and ((not realtime) or (q_wait + est_ml <= float(deadline_sec))):
+            # Pass-1 Zipformer can hallucinate English words on Malayalam speech while Parakeet returns empty/non-English.
+            # Recover by running IndicConformer-ml (+ optional SraVaani) so Malayalam utterances & Bible refs are never dropped.
+            (ml_t, d_ml), ml_failed = _safe(decode_ml, audio_np)
+            r["ml_errors"] += int(ml_failed)
+            r["decode_ml_sec"] = float(d_ml or 0.0)
+            if not ml_failed:
+                _take_ml(ml_t)
+                r["route"] = "both"
+            if decode_sv is not None:
+                (sv_t, d_sv), sv_failed = _safe(decode_sv, audio_np)
+                r["sv_errors"] += int(sv_failed)
+                if not sv_failed:
+                    _take_sv(sv_t, d_sv)
         if fut_sv is not None:
             try:
                 sv_t, d_sv = fut_sv.result()
@@ -2185,6 +2237,24 @@ def ml_service_decode_utterance(
     return r
 
 
+def _build_unified_ml_backend(ml_model_dir, threads):
+    """Load IndicConformer-ml once via ORT (shared with worship_ctc & ml_ref_spotter).
+
+    Saves ~120+ MB duplicate model RAM and makes ml_ref_spotter free (+3.2 ms).
+    Falls back cleanly to sherpa-onnx if VV_ML_ENGINE=sherpa or ORT fails to load.
+    """
+    if os.environ.get("VV_ML_ENGINE", "ort").lower() != "sherpa":
+        try:
+            import worship_ctc
+            sc = worship_ctc.WorshipCtcScorer(model_dir=ml_model_dir, threads=max(1, min(4, int(threads))), bias_cache_path="")
+            if sc.load():
+                sys.stderr.write(f"[ml-service] unified IndicConformer-ml on ORT (threads={sc.threads})\n")
+                return None, sc
+        except Exception as exc:
+            sys.stderr.write(f"[ml-service] ORT ML load failed, falling back to sherpa-onnx: {exc}\n")
+    return build_malayalam_recognizer(ml_model_dir, threads=threads), None
+
+
 def _run_ml_service_wav_concurrent_replay(
     p1_recognizer,
     en_refiner,
@@ -2201,6 +2271,7 @@ def _run_ml_service_wav_concurrent_replay(
     power_optout=True,
     adaptive_ep=True,
     sv_recognizer=None,
+    shared_ort_scorer=None,
 ):
     """Priority-1-first bilingual replay ('ml-service'):
     - English Pass-1 Zipformer runs continuously for endpointing/partials
@@ -2262,9 +2333,19 @@ def _run_ml_service_wav_concurrent_replay(
                 ep_wait = max(0.0, t_aud - t_sp_end)
                 audio_dur = (len(audio_np) / float(SAMPLE_RATE)) if audio_np is not None else 0.0
 
+                spot_box = [None]
+                ml_spotter_on = shared_ort_scorer is not None and os.environ.get("VV_ML_REF_SPOTTER", "1") != "0"
+
+                def _decode_ml_wav(a):
+                    if shared_ort_scorer is not None:
+                        txt, lp, sec = shared_ort_scorer.decode_text_and_logprobs(a)
+                        spot_box[0] = lp
+                        return txt, sec
+                    return decode_ml_utterance(ml_recognizer, a)
+
                 res = ml_service_decode_utterance(
                     audio_np, p1_text, _decode_en,
-                    lambda a: decode_ml_utterance(ml_recognizer, a),
+                    _decode_ml_wav,
                     pool if exec_mode == "parallel" else None,
                     ep_wait, q_wait, audio_dur, realtime, deadline_sec, had_overlap, last_ml_final,
                     (lambda a: decode_sravaani_utterance(sv_recognizer, a)) if sv_recognizer is not None else None,
@@ -2315,6 +2396,21 @@ def _run_ml_service_wav_concurrent_replay(
                         ev_obj["decodeSvSec"] = round(res["decode_sv_sec"], 4)
                     if skip_reason:
                         ev_obj["skipReason"] = skip_reason
+                    if ml_spotter_on and spot_box[0] is not None:
+                        try:
+                            if not hasattr(_run_ml_service_wav_concurrent_replay, "_spotter"):
+                                import ml_ref_spotter as _mrs
+                                _sp = _mrs.MlRefSpotter(shared_scorer=shared_ort_scorer)
+                                _run_ml_service_wav_concurrent_replay._spotter = _sp if _sp.load() else None
+                            _sp = _run_ml_service_wav_concurrent_replay._spotter
+                            if _sp is not None:
+                                _spot, _qc = _sp.spot_logprobs_detailed(spot_box[0])
+                                if _spot is not None:
+                                    ev_obj["mlRefSpot"] = _spot
+                                elif _qc is not None:
+                                    ev_obj["mlRefCand"] = _qc
+                        except Exception as exc:
+                            sys.stderr.write(f"[ml-ref-spotter] spot failed: {exc}\n")
                     emit(ev_obj)
                 else:
                     dropped_empty_finals += 1
@@ -2463,7 +2559,7 @@ def _run_ml_service_wav_concurrent_replay(
     })
 
 
-def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max_utt_sec=5.0, deadline_sec=1.5, sv_recognizer=None):
+def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max_utt_sec=5.0, deadline_sec=1.5, sv_recognizer=None, shared_ort_scorer=None):
     """Standby live daemon for Option A 'ml-service' mode (Zipformer + Parakeet + IndicConformer-ml, plus optional SraVaani)."""
     _set_power_throttling_optout(False)
     model_label = "Malayalam Service (Zipformer + Parakeet + IndicConformer-ml)"
@@ -2480,10 +2576,19 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
     vocal_sep_lock = threading.Lock()
     worship_wh_ref = [None]
     worship_wh_lock = threading.Lock()
-    worship_ctc_ref = [None]
+    worship_ctc_ref = [shared_ort_scorer]
     worship_ctc_lock = threading.Lock()
+    ml_ref_spotter_ref = [None]
+    ml_ref_spotter_on = os.environ.get("VV_ML_REF_SPOTTER", "1" if shared_ort_scorer is not None else "0") == "1"
     worship_songs_ref = [[]]
+    worship_meta_ref = {"physCores": _get_physical_core_count(), "logCores": os.cpu_count() or 1, "uvrThr": 0, "ctcThr": 0, "ecoQosOff": False}
     worker_thread = None
+
+    def _worship_default_threads():
+        phys = _get_physical_core_count()
+        # With the unified single-worker interleaved scheduler + allow_spinning=0,
+        # using up to 4 physical cores (never oversubscribing HT siblings) maximizes speed without 4+4 thrash.
+        return min(4, max(2, phys))
 
     def _ensure_vocal_sep():
         try:
@@ -2493,12 +2598,13 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
         with vocal_sep_lock:
             if vocal_sep_ref[0] is None and vocal_iso.is_vocal_model_installed():
                 t_u0 = time.perf_counter()
-                default_thr = 4 if (os.cpu_count() or 4) >= 8 else 2
+                default_thr = _worship_default_threads()
                 try:
-                    uvr_thr = max(1, min(4, int(os.environ.get("VV_WORSHIP_UVR_THREADS", str(default_thr)))))
+                    uvr_thr = max(1, min(4, int(os.environ.get("VV_WORSHIP_UVR_THREADS", os.environ.get("VV_WORSHIP_THREADS", str(default_thr))))))
                 except Exception:
                     uvr_thr = default_thr
                 vocal_sep_ref[0] = vocal_iso.build_vocal_separator(threads=uvr_thr)
+                worship_meta_ref["uvrThr"] = uvr_thr
                 if vocal_sep_ref[0] is not None:
                     sys.stderr.write(f"[vocal-iso] loaded UVR-9703 in {(time.perf_counter()-t_u0)*1000.0:.0f}ms (threads={uvr_thr})\n")
             return vocal_sep_ref[0]
@@ -2510,18 +2616,35 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
             return None
         with worship_ctc_lock:
             if worship_ctc_ref[0] is None:
-                default_thr = 4 if (os.cpu_count() or 4) >= 8 else 2
+                default_thr = _worship_default_threads()
                 try:
-                    ctc_thr = max(1, min(4, int(os.environ.get("VV_WORSHIP_CTC_THREADS", str(default_thr)))))
+                    ctc_thr = max(1, min(4, int(os.environ.get("VV_WORSHIP_CTC_THREADS", os.environ.get("VV_WORSHIP_THREADS", str(default_thr))))))
                 except Exception:
                     ctc_thr = default_thr
                 sc = worship_ctc.WorshipCtcScorer(threads=ctc_thr)
+                worship_meta_ref["ctcThr"] = ctc_thr
                 if sc.load():
                     worship_ctc_ref[0] = sc
             sc = worship_ctc_ref[0]
-            if sc is not None and worship_songs_ref[0]:
-                sc.set_songs(worship_songs_ref[0])
+            if sc is not None:
+                worship_meta_ref["ctcThr"] = sc.threads
+                if worship_songs_ref[0]:
+                    sc.set_songs(worship_songs_ref[0])
             return sc
+
+    def _ensure_ml_ref_spotter():
+        if not ml_ref_spotter_on:
+            return None
+        try:
+            import ml_ref_spotter
+        except Exception:
+            return None
+        if ml_ref_spotter_ref[0] is None:
+            default_thr = _worship_default_threads()
+            sp = ml_ref_spotter.MlRefSpotter(threads=max(1, min(4, default_thr)), shared_scorer=worship_ctc_ref[0])
+            if sp.load():
+                ml_ref_spotter_ref[0] = sp
+        return ml_ref_spotter_ref[0]
 
     def _ensure_worship_whisper():
         try:
@@ -2546,7 +2669,8 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
             return None
 
     def _listen_loop(src, device, source_type):
-        _set_power_throttling_optout(True)
+        eco_ok = _set_power_throttling_optout(True)
+        worship_meta_ref["ecoQosOff"] = bool(eco_ok)
         gain = HeadroomGain()
         max_frames = max(10, round(float(max_utt_sec) / 0.2))
         stream = p1_recognizer.create_stream()
@@ -2557,6 +2681,40 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=3 if sv_recognizer is not None else 2)
         work_q = queue.Queue()
 
+        # 1-slot latest-wins Worship CTC queue: never drops the newest hop and caps qWait <= last decodeSec.
+        w_slot_lock = threading.Lock()
+        w_slot = {"item": None, "queued": False, "qDrop": 0}
+        # Unified single-worker interleaved scheduler state (eliminates 4+4 AVX2 thrash & ctc_ort_lock starvation)
+        u_sched = {
+            "lp": None, "t": -1e9, "seq": 0, "blank": 0.90, "text": "",
+            "isoSec": 0.0, "uvCtcSec": 0.0, "varDb": None,
+            "stats": {}, "pendingUv": None,
+            "phase": 0, "k": 1 if worship_meta_ref["physCores"] >= 6 else 2,
+            "emaBp": 0.0, "emaUvr": 0.0, "emaUvCtc": 0.0, "emaDuty": 0.0,
+            "overBpStreak": 0, "underDutyStreak": 0, "qHighStreak": 0,
+            "kOverStreak": 0, "kUnderStreak": 0,
+            "overCycleStreak": 0, "pauseUntil": -1e9, "pauseDur": 15.0,
+            "probeActive": False, "soloStartT": None, "lastSubmitT": -1e9,
+            "sysSent": False, "lastErr": None,
+        }
+
+        def _reset_u_sched():
+            u_sched.update({
+                "lp": None, "t": -1e9, "seq": 0, "blank": 0.90, "text": "",
+                "isoSec": 0.0, "uvCtcSec": 0.0, "varDb": None,
+                "stats": {}, "pendingUv": None,
+                "phase": 0, "k": 1 if worship_meta_ref["physCores"] >= 6 else 2,
+                "emaBp": 0.0, "emaUvr": 0.0, "emaUvCtc": 0.0, "emaDuty": 0.0,
+                "overBpStreak": 0, "underDutyStreak": 0, "qHighStreak": 0,
+                "kOverStreak": 0, "kUnderStreak": 0,
+                "overCycleStreak": 0, "pauseUntil": -1e9, "pauseDur": 15.0,
+                "probeActive": False, "soloStartT": None, "lastSubmitT": -1e9,
+                "sysSent": False, "lastErr": None,
+            })
+
+        def _ewma(prev, val, alpha=0.25):
+            return val if prev <= 0.0 else (alpha * val + (1.0 - alpha) * prev)
+
         def _decode_worker():
             last_ml = ""
             last_sv = ""
@@ -2565,59 +2723,126 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                 if item is None:
                     break
                 try:
-                    audio_np, p1_text, t_aud, t_sp_end, ep_reason, t_enq, health_snap, had_overlap = item
+                    if item == "__worship_ctc__":
+                        with w_slot_lock:
+                            w_item = w_slot["item"]
+                            w_slot["item"] = None
+                            w_slot["queued"] = False
+                            q_drop = w_slot["qDrop"]
+                        if w_item is None or not worship_evt.is_set():
+                            continue
+                        audio_np, p1_text, t_aud, t_sp_end, ep_reason, t_enq, health_snap, had_overlap = w_item
+                    else:
+                        audio_np, p1_text, t_aud, t_sp_end, ep_reason, t_enq, health_snap, had_overlap = item
+                        q_drop = 0
                     q_wait = max(0.0, time.perf_counter() - t_enq)
                     ep_wait = max(0.0, t_aud - t_sp_end)
                     audio_dur = len(audio_np) / float(SAMPLE_RATE)
                     if ep_reason == "worship_roll_8s":
                         import vocal_iso
+                        import worship_ctc as _wc
                         ctc = worship_ctc_ref[0]
                         if ctc is None and worship_songs_ref[0]:
                             ctc = _ensure_worship_ctc()
                         if ctc is not None and ctc.has_songs():
                             t0_w = time.perf_counter()
-                            # Decoupled v7 Fast Path: NEVER blocks on UVR!
-                            # Runs bandpass + full 11.5s IndicConformer every 1.5s (deterministic),
-                            # fusing the latest fresh async UVR stem logprobs when <= 5.0 s old.
+                            # Effective quantized hop (200 ms chunks -> e.g. 1.5 -> 1.6, 2.0 -> 2.0, 2.2 -> 2.2)
+                            hop_cfg = float(ctc_hop_state["cur"])
+                            eff_hop = max(1.6, round(hop_cfg / 0.2) * 0.2)
+                            k_cur = int(u_sched["k"])
+                            uv_age_max = min(8.2, max(5.0, k_cur * eff_hop + eff_hop + 0.4))
+                            uv_state = "ok"
+                            uv_cadence = False
+                            uv_ctc_sec_this = 0.0
+
+                            # Phase A (K=2 odd hop): run pending UVR-CTC BEFORE BP so fused UVR is 1.6 s fresh
+                            p_uv = u_sched["pendingUv"]
+                            if p_uv is not None and (k_cur == 1 or u_sched["phase"] == 1):
+                                u_sched["pendingUv"] = None
+                                p_wav, p_t, p_iso, p_var, p_stats = p_uv
+                                est_age = (t_aud - p_t) + (u_sched["emaUvCtc"] or 0.4)
+                                if est_age > uv_age_max:
+                                    uv_state = "staleSkip"
+                                else:
+                                    tc0 = time.perf_counter()
+                                    try:
+                                        lp_u = ctc.infer_logprobs(p_wav)
+                                        uv_ctc_sec_this = time.perf_counter() - tc0
+                                        u_sched["emaUvCtc"] = _ewma(u_sched["emaUvCtc"], uv_ctc_sec_this)
+                                        u_blk = float(np.mean(np.exp(lp_u[:, _wc.BLANK_ID])))
+                                        u_txt = _wc.greedy_decode_ctc(lp_u, ctc.id2t)
+                                        u_sched["lp"] = lp_u
+                                        u_sched["t"] = p_t
+                                        u_sched["seq"] += 1
+                                        u_sched["blank"] = u_blk
+                                        u_sched["text"] = u_txt
+                                        u_sched["isoSec"] = p_iso
+                                        u_sched["uvCtcSec"] = uv_ctc_sec_this
+                                        u_sched["varDb"] = p_var
+                                        u_sched["stats"] = p_stats
+                                        if p_var is not None and p_var > 4.0:
+                                            if u_sched["soloStartT"] is None:
+                                                u_sched["soloStartT"] = p_t
+                                        else:
+                                            u_sched["soloStartT"] = None
+                                        if u_sched["probeActive"]:
+                                            if bool(p_stats.get("uvFull")):
+                                                # Cold 2-chunk full reset is ~2x slower than steady-state 1-chunk;
+                                                # keep probeActive so the next incremental 1-chunk pass decides recovery.
+                                                pass
+                                            else:
+                                                u_sched["probeActive"] = False
+                                                cyc_per_hop = u_sched["emaBp"] + 0.5 * (p_iso + uv_ctc_sec_this)
+                                                if cyc_per_hop <= 1.18 * eff_hop:
+                                                    u_sched["pauseDur"] = 15.0
+                                                    u_sched["overCycleStreak"] = 0
+                                                else:
+                                                    u_sched["pauseUntil"] = t_aud + 30.0
+                                                    u_sched["pauseDur"] = 30.0
+                                                    uv_state = "pause"
+                                    except Exception as exc:
+                                        u_sched["lastErr"] = f"uvCtc:{type(exc).__name__}"
+                                        uv_state = "err"
+                                        inc_uvr_buf.reset()
+                                        sys.stderr.write(f"[worship-ctc] UVR-CTC error: {type(exc).__name__}\n")
+
+                            # Phase B: Fast BP-CTC(T) -> emit immediately!
+                            tb0 = time.perf_counter()
                             bp_wav = vocal_iso.clean_worship_audio(audio_np, sr=SAMPLE_RATE)
                             lp_bp_pre = None
                             try:
-                                with ctc_ort_lock:
-                                    lp_bp_pre = ctc.infer_logprobs(bp_wav)
+                                lp_bp_pre = ctc.infer_logprobs(bp_wav)
                             except Exception as exc:
-                                sys.stderr.write(f"[worship-ctc] BP pre-infer error: {exc}\n")
+                                u_sched["lastErr"] = f"bpCtc:{type(exc).__name__}"
+                                sys.stderr.write(f"[worship-ctc] BP pre-infer error: {type(exc).__name__}\n")
+                            bp_sec = time.perf_counter() - tb0
+                            u_sched["emaBp"] = _ewma(u_sched["emaBp"], bp_sec)
 
-                            # Submit window to the 1-slot async UVR worker (dynamic solo cadence: 6.0 s probe)
-                            want_uvr = len(audio_np) >= int(5.5 * SAMPLE_RATE) and float(np.max(np.abs(audio_np))) >= 0.002
-                            if want_uvr:
-                                with uvr_state_lock:
-                                    solo_probe = uvr_cache["soloStreak"] >= 3
-                                    last_sub = uvr_cache["lastSubmitT"]
-                                    need_uv = (not solo_probe) or (t_aud - last_sub >= 6.0)
-                                    if need_uv:
-                                        uvr_slot[0] = (audio_np, t_aud)
-                                        uvr_cache["lastSubmitT"] = t_aud
-                                        uvr_wake.set()
-
-                            with uvr_state_lock:
-                                u_lp = uvr_cache["lp"]
-                                u_t = uvr_cache["t"]
-                                u_seq = uvr_cache["seq"]
-                                u_blk = uvr_cache["blank"]
-                                u_txt = uvr_cache["text"]
-                                u_iso = uvr_cache["isoSec"]
-                                u_var = uvr_cache["varDb"]
-                            used_uvr = u_lp is not None and (t_aud - u_t) <= 5.0
+                            u_lp = u_sched["lp"]
+                            u_t = u_sched["t"]
+                            u_seq = u_sched["seq"]
+                            u_blk = u_sched["blank"]
+                            u_txt = u_sched["text"]
+                            u_iso = u_sched["isoSec"]
+                            u_var = u_sched["varDb"]
+                            u_stats = u_sched["stats"]
+                            used_uvr = u_lp is not None and (t_aud - u_t) <= uv_age_max
                             uv_age = (t_aud - u_t) if used_uvr else None
                             iso_sec = u_iso if used_uvr else 0.0
                             var_db = u_var if used_uvr else None
+                            if t_aud < u_sched["pauseUntil"]:
+                                uv_state = "pause"
+                            elif k_cur == 2 and u_sched["phase"] == 0 and uv_state == "ok":
+                                uv_cadence = bool(used_uvr)
+                                uv_state = "cadence" if used_uvr else "init"
+                            elif not used_uvr and uv_state == "ok":
+                                uv_state = "init"
 
-                            # Extract strictly new 2 Hz 24-band LogBand frames (< 0.5 ms) for mutual-kNN diffusion
+                            # Continuous 2 Hz 24-band LogBand tail (max_frames=16 covers up to 8 s gap cleanly)
                             lb_frames = []
                             try:
-                                import worship_ctc as _wclb
-                                lb_frames, new_lb_t = _wclb.compute_logband_2hz_tail(
-                                    audio_np, t_aud, last_t=ctc_hop_state["lbLastT"], max_frames=8
+                                lb_frames, new_lb_t = _wc.compute_logband_2hz_tail(
+                                    audio_np, t_aud, last_t=ctc_hop_state["lbLastT"], max_frames=16
                                 )
                                 ctc_hop_state["lbLastT"] = new_lb_t
                             except Exception:
@@ -2635,6 +2860,41 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                             decode_sec = time.perf_counter() - t0_w
                             if res_c is not None:
                                 txt_c = (res_c.get("text") or "").strip()
+                                err_emit = u_sched["lastErr"]
+                                u_sched["lastErr"] = None
+                                meta_out = {
+                                    "uvBlank": res_c["uvBlank"],
+                                    "bpBlank": res_c["bpBlank"],
+                                    "usedUvr": bool(res_c["usedUvr"]),
+                                    "hopSec": round(float(eff_hop), 2),
+                                    "uvState": uv_state,
+                                    "uvK": k_cur,
+                                    "uvAgeMax": round(float(uv_age_max), 2),
+                                    "dutyEma": round(float(u_sched["emaDuty"]), 2),
+                                    "qDrop": int(q_drop),
+                                    "bpSec": round(float(bp_sec), 3),
+                                    **({"uvCtcSec": round(float(uv_ctc_sec_this), 3)} if uv_ctc_sec_this > 0 else {}),
+                                    **({"uvCadence": True} if uv_cadence else {}),
+                                    **({"varDb": round(float(var_db), 2)} if var_db is not None else {}),
+                                    **({"uvAgeSec": round(float(uv_age), 2)} if uv_age is not None else {}),
+                                    **({"uvSeqId": int(u_seq), "uvAudioEndT": round(float(u_t), 3)} if used_uvr else {}),
+                                    **(u_stats if used_uvr and u_stats else {}),
+                                    **({"uvErr": err_emit} if err_emit else {}),
+                                    **({"lb2": lb_frames} if lb_frames else {}),
+                                }
+                                if not u_sched["sysSent"]:
+                                    u_sched["sysSent"] = True
+                                    pwr = _get_power_status()
+                                    meta_out["sys"] = {
+                                        "physCores": worship_meta_ref["physCores"],
+                                        "logCores": worship_meta_ref["logCores"],
+                                        "ortCtcThr": worship_meta_ref["ctcThr"],
+                                        "ortUvrThr": worship_meta_ref["uvrThr"],
+                                        "allowSpin": 0,
+                                        "ecoQosOff": worship_meta_ref["ecoQosOff"],
+                                        "onBattery": bool(pwr.get("onBattery")),
+                                        "powerSaver": bool(pwr.get("powerSaver")),
+                                    }
                                 ev_obj = {
                                     "type": "final",
                                     "text": txt_c,
@@ -2658,22 +2918,155 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                                     "vocalIsoSec": round(float(iso_sec or 0.0), 4),
                                     "audioHealth": health_snap,
                                     "ctcScores": res_c["scores"],
-                                    "ctcMeta": {
-                                        "uvBlank": res_c["uvBlank"],
-                                        "bpBlank": res_c["bpBlank"],
-                                        "usedUvr": bool(res_c["usedUvr"]),
-                                        "hopSec": round(float(ctc_hop_state["cur"]), 2),
-                                        **({"varDb": round(float(var_db), 2)} if var_db is not None else {}),
-                                        **({"uvAgeSec": round(float(uv_age), 2)} if uv_age is not None else {}),
-                                        **({"uvSeqId": int(u_seq), "uvAudioEndT": round(float(u_t), 3)} if used_uvr else {}),
-                                        **({"lb2": lb_frames} if lb_frames else {}),
-                                    },
+                                    "ctcMeta": meta_out,
                                 }
                                 if txt_c:
                                     ev_obj["altText"] = txt_c
                                     ev_obj["altLang"] = "ml"
                                 emit(ev_obj)
-                                continue
+
+                            # Phase C (post-emit idle slack): run UVR(T) — and UVR-CTC(T) immediately if K==1!
+                            want_uvr = len(audio_np) >= int(5.5 * SAMPLE_RATE) and float(np.max(np.abs(audio_np))) >= 0.002
+                            if u_sched["pauseUntil"] > -1e8 and t_aud >= u_sched["pauseUntil"]:
+                                u_sched["pauseUntil"] = -1e9
+                                u_sched["probeActive"] = True
+                            paused = t_aud < u_sched["pauseUntil"]
+                            # Ensure solo probing never exceeds inc_uvr_buf max_step_sec (4.95s), avoiding 2x slower 3.3s full resets.
+                            solo_ok = (
+                                u_sched["soloStartT"] is not None
+                                and (t_aud - u_sched["soloStartT"]) >= 4.8
+                                and (t_aud - u_sched["lastSubmitT"]) < max(0.0, 4.95 - eff_hop)
+                            )
+                            run_uv_now = want_uvr and (not paused) and (not solo_ok) and (k_cur == 1 or u_sched["phase"] == 0)
+                            if run_uv_now and worship_evt.is_set():
+                                sep = _ensure_vocal_sep()
+                                if sep is not None:
+                                    try:
+                                        uv_wav, iso_s = inc_uvr_buf.isolate(sep, audio_np, t_aud, single_chunk_only=(k_cur >= 2))
+                                        v_db = _wc.compute_var_db(audio_np, inc_uvr_buf.last_raw_stem(), sr=SAMPLE_RATE)
+                                        uv_stats = inc_uvr_buf.last_stats()
+                                        # Only update steady-state emaUvr from 1-chunk passes (not 2x cold full resets)
+                                        if not uv_stats.get("uvFull") or len(audio_np) <= int(6.5 * SAMPLE_RATE):
+                                            u_sched["emaUvr"] = _ewma(u_sched["emaUvr"], iso_s)
+                                        u_sched["lastSubmitT"] = t_aud
+                                        if k_cur == 1 and iso_s > 0.70 * eff_hop:
+                                            # Immediate K=1->K=2 deferral prevents 3+ s overload spikes & startup qDrops on 4C CPUs
+                                            u_sched["pendingUv"] = (uv_wav, t_aud, iso_s, v_db, uv_stats)
+                                            u_sched["k"] = 2
+                                            u_sched["phase"] = 0
+                                            u_sched["kOverStreak"] = 0
+                                            k_cur = 2
+                                            if (not env_hop_locked) and iso_s > 0.85 * eff_hop and hop_cfg < 2.0:
+                                                ctc_hop_state["cur"] = 2.0
+                                                worship_ctc_buf.set_hop_sec(2.0)
+                                                hop_cfg = 2.0
+                                                eff_hop = 2.0
+                                        elif k_cur == 1:
+                                            tc0 = time.perf_counter()
+                                            lp_u = ctc.infer_logprobs(uv_wav)
+                                            uc_s = time.perf_counter() - tc0
+                                            u_sched["emaUvCtc"] = _ewma(u_sched["emaUvCtc"], uc_s)
+                                            u_blk = float(np.mean(np.exp(lp_u[:, _wc.BLANK_ID])))
+                                            u_txt = _wc.greedy_decode_ctc(lp_u, ctc.id2t)
+                                            u_sched["lp"] = lp_u
+                                            u_sched["t"] = t_aud
+                                            u_sched["seq"] += 1
+                                            u_sched["blank"] = u_blk
+                                            u_sched["text"] = u_txt
+                                            u_sched["isoSec"] = iso_s
+                                            u_sched["uvCtcSec"] = uc_s
+                                            u_sched["varDb"] = v_db
+                                            u_sched["stats"] = uv_stats
+                                            if v_db is not None and v_db > 4.0:
+                                                if u_sched["soloStartT"] is None:
+                                                    u_sched["soloStartT"] = t_aud
+                                            else:
+                                                u_sched["soloStartT"] = None
+                                        else:
+                                            u_sched["pendingUv"] = (uv_wav, t_aud, iso_s, v_db, uv_stats)
+                                    except Exception as exc:
+                                        u_sched["lastErr"] = f"uvr:{type(exc).__name__}"
+                                        inc_uvr_buf.reset()
+                                        u_sched["pendingUv"] = None
+                                        sys.stderr.write(f"[worship-ctc] UVR error: {type(exc).__name__}\n")
+
+                            # Adaptive K=1/2 & hop_sec duty-cycle governor (with hysteresis to stop hairline flapping) + thermal circuit breaker
+                            est_k1 = u_sched["emaBp"] + u_sched["emaUvr"] + u_sched["emaUvCtc"]
+                            est_k2 = u_sched["emaBp"] + 0.5 * (u_sched["emaUvr"] + u_sched["emaUvCtc"])
+                            if u_sched["emaUvr"] > 0.0 and u_sched["emaUvCtc"] > 0.0:
+                                k1_hi = (0.94 if worship_meta_ref["physCores"] >= 6 else 0.78) * eff_hop
+                                k1_lo = (0.88 if worship_meta_ref["physCores"] >= 6 else 0.68) * eff_hop
+                                if k_cur == 1:
+                                    if est_k1 > 1.35 * eff_hop:
+                                        u_sched["k"] = 2
+                                        u_sched["phase"] = 0
+                                        u_sched["kOverStreak"] = 0
+                                        k_cur = 2
+                                    elif est_k1 > k1_hi:
+                                        u_sched["kOverStreak"] += 1
+                                        if u_sched["kOverStreak"] >= 3:
+                                            u_sched["k"] = 2
+                                            u_sched["phase"] = 0
+                                            u_sched["kOverStreak"] = 0
+                                            k_cur = 2
+                                    else:
+                                        u_sched["kOverStreak"] = 0
+                                else:
+                                    if est_k1 <= k1_lo:
+                                        u_sched["kUnderStreak"] += 1
+                                        if u_sched["kUnderStreak"] >= 5:
+                                            u_sched["k"] = 1
+                                            u_sched["phase"] = 0
+                                            u_sched["kUnderStreak"] = 0
+                                            k_cur = 1
+                                    else:
+                                        u_sched["kUnderStreak"] = 0
+                            duty = (est_k1 if k_cur == 1 else est_k2) / max(eff_hop, 0.5)
+                            u_sched["emaDuty"] = _ewma(u_sched["emaDuty"], duty)
+                            u_sched["qHighStreak"] = u_sched["qHighStreak"] + 1 if q_wait >= 1.8 else 0
+                            if (u_sched["emaBp"] > 0.52 * eff_hop) or (k_cur == 2 and u_sched["emaDuty"] > 0.96) or (q_wait >= 1.4):
+                                u_sched["overBpStreak"] += 1
+                                u_sched["underDutyStreak"] = 0
+                            elif u_sched["emaDuty"] < 0.65:
+                                u_sched["underDutyStreak"] += 1
+                                u_sched["overBpStreak"] = 0
+                            else:
+                                u_sched["overBpStreak"] = 0
+                                u_sched["underDutyStreak"] = 0
+
+                            if not env_hop_locked:
+                                hop_steps = (1.5, 2.0, 2.2, 2.6)
+                                if (u_sched["overBpStreak"] >= 2 or u_sched["qHighStreak"] >= 2) and hop_cfg < 2.6:
+                                    nxt = next((h for h in hop_steps if h > hop_cfg + 0.05), 2.6)
+                                    ctc_hop_state["cur"] = nxt
+                                    worship_ctc_buf.set_hop_sec(nxt)
+                                    u_sched["overBpStreak"] = 0
+                                    u_sched["qHighStreak"] = 0
+                                elif u_sched["underDutyStreak"] >= 20 and hop_cfg > ctc_hop_base + 0.05:
+                                    prv = max((h for h in hop_steps if h < hop_cfg - 0.05), default=ctc_hop_base)
+                                    ctc_hop_state["cur"] = max(ctc_hop_base, prv)
+                                    worship_ctc_buf.set_hop_sec(ctc_hop_state["cur"])
+                                    u_sched["underDutyStreak"] = 0
+
+                            # Only trip thermal pause after hop_sec has already stepped up to 2.6 s
+                            if not paused and u_sched["emaUvr"] > 0.0 and eff_hop >= 2.55 and (
+                                (k_cur == 2 and u_sched["emaDuty"] > 1.18) or u_sched["qHighStreak"] >= 3
+                            ):
+                                u_sched["overCycleStreak"] += 1
+                            else:
+                                u_sched["overCycleStreak"] = 0
+                            if not paused and u_sched["overCycleStreak"] >= 3:
+                                u_sched["pauseUntil"] = t_aud + u_sched["pauseDur"]
+                                u_sched["pendingUv"] = None
+                                u_sched["overCycleStreak"] = 0
+                                u_sched["qHighStreak"] = 0
+                                sys.stderr.write(f"[worship-ctc] thermal pause for {u_sched['pauseDur']:.0f}s at tA={t_aud:.1f}s (duty={u_sched['emaDuty']:.2f})\n")
+
+                            if k_cur == 2:
+                                u_sched["phase"] = 1 - u_sched["phase"]
+                            else:
+                                u_sched["phase"] = 0
+                            continue
                         sep = _ensure_vocal_sep()
                         t0_w = time.perf_counter()
                         cleaned, iso_sec, used_uvr = vocal_iso.preprocess_worship_audio(audio_np, sep=sep, sr=SAMPLE_RATE)
@@ -2728,10 +3121,19 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                             ev_obj["decodeSvSec"] = round(float(d_sv or 0.0), 4)
                         emit(ev_obj)
                         continue
+                    spot_box = [None]
+
+                    def _decode_ml_live(a):
+                        if shared_ort_scorer is not None:
+                            txt, lp, sec = shared_ort_scorer.decode_text_and_logprobs(a)
+                            spot_box[0] = lp
+                            return txt, sec
+                        return decode_ml_utterance(ml_recognizer, a)
+
                     res = ml_service_decode_utterance(
                         audio_np, p1_text,
                         lambda a, t: refine_utterance(en_refiner, a, t) if en_refiner else (t, 0.0),
-                        lambda a: decode_ml_utterance(ml_recognizer, a),
+                        _decode_ml_live,
                         pool, ep_wait, q_wait, audio_dur, True, deadline_sec, had_overlap, last_ml,
                         (lambda a: decode_sravaani_utterance(sv_recognizer, a)) if sv_recognizer is not None else None,
                         last_sv,
@@ -2774,6 +3176,23 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                         ev_obj["decodeSvSec"] = round(res["decode_sv_sec"], 4)
                     if res["skip_reason"]:
                         ev_obj["skipReason"] = res["skip_reason"]
+                    if ml_ref_spotter_on and audio_dur >= 0.6:
+                        try:
+                            sp = _ensure_ml_ref_spotter()
+                            if sp is not None:
+                                qc = None
+                                if spot_box[0] is not None:
+                                    spot, qc = sp.spot_logprobs_detailed(spot_box[0])
+                                elif shared_ort_scorer is None:
+                                    spot, _ = sp.infer_and_spot(audio_np)
+                                else:
+                                    spot = None
+                                if spot is not None:
+                                    ev_obj["mlRefSpot"] = spot
+                                elif qc is not None:
+                                    ev_obj["mlRefCand"] = qc
+                        except Exception as exc:
+                            sys.stderr.write(f"[ml-ref-spotter] spot failed: {exc}\n")
                     emit(ev_obj)
                 except Exception as exc:
                     sys.stderr.write(f"[ml-service] utterance failed: {exc}\n")
@@ -2841,76 +3260,21 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
         wh_worker = threading.Thread(target=_worship_whisper_worker, daemon=True)
         wh_worker.start()
 
-        # Decoupled v7 Async UVR Worker (1-slot latest-wins, sequential UVR -> UVR-Conformer,
-        # dynamic solo sleep + thermal-relief pause so Fast BP path stays strictly at 1.5 s).
-        ctc_ort_lock = threading.Lock()
-        uvr_state_lock = threading.Lock()
-        uvr_slot = [None]
-        uvr_wake = threading.Event()
-        uvr_stop = threading.Event()
-        uvr_cache = {
-            "lp": None, "t": -1e9, "seq": 0, "blank": 0.90, "text": "",
-            "isoSec": 0.0, "varDb": None, "soloStreak": 0, "lastSubmitT": -1e9,
-        }
-
-        def _worship_uvr_worker():
-            import vocal_iso as _vi
-            import worship_ctc as _wc
-            while not uvr_stop.is_set():
-                uvr_wake.wait(timeout=0.5)
-                uvr_wake.clear()
-                if uvr_stop.is_set():
-                    break
-                with uvr_state_lock:
-                    item = uvr_slot[0]
-                    uvr_slot[0] = None
-                if item is None or not worship_evt.is_set():
-                    continue
-                win_uv, t_uv = item
-                sep = _ensure_vocal_sep()
-                ctc_w = worship_ctc_ref[0]
-                if sep is None or ctc_w is None or not ctc_w.has_songs():
-                    continue
-                t0_u = time.perf_counter()
-                try:
-                    uv_wav, iso_s = inc_uvr_buf.isolate(sep, win_uv, t_uv)
-                    v_db = _wc.compute_var_db(win_uv, inc_uvr_buf.last_raw_stem(), sr=SAMPLE_RATE)
-                    with ctc_ort_lock:
-                        lp_u = ctc_w.infer_logprobs(uv_wav)
-                    u_blk = float(np.mean(np.exp(lp_u[:, _wc.BLANK_ID])))
-                    u_txt = _wc.greedy_decode_ctc(lp_u, ctc_w.id2t)
-                    with uvr_state_lock:
-                        uvr_cache["lp"] = lp_u
-                        uvr_cache["t"] = t_uv
-                        uvr_cache["seq"] += 1
-                        uvr_cache["blank"] = u_blk
-                        uvr_cache["text"] = u_txt
-                        uvr_cache["isoSec"] = iso_s
-                        uvr_cache["varDb"] = v_db
-                        if v_db is not None and v_db > 4.0:
-                            uvr_cache["soloStreak"] += 1
-                        else:
-                            uvr_cache["soloStreak"] = 0
-                except Exception as exc:
-                    sys.stderr.write(f"[worship-ctc] async UVR error: {exc}\n")
-                    inc_uvr_buf.reset()
-                # Thermal relief pause keeps 15 W laptop packages below PL1 throttling cliff
-                if (time.perf_counter() - t0_u) > 2.2 and not uvr_stop.is_set():
-                    time.sleep(0.10)
-
-        uvr_worker = threading.Thread(target=_worship_uvr_worker, daemon=True)
-        uvr_worker.start()
-
         import vocal_iso
         ctc_hop_base = 1.5
+        env_hop_locked = False
         try:
-            env_hop = float(os.environ.get("VV_WORSHIP_HOP_SEC", "1.5"))
-            if 1.5 <= env_hop <= 8.0:
-                ctc_hop_base = env_hop
+            raw_env_hop = os.environ.get("VV_WORSHIP_HOP_SEC")
+            if raw_env_hop is not None and raw_env_hop.strip() != "":
+                env_hop = float(raw_env_hop)
+                if 1.5 <= env_hop <= 8.0:
+                    ctc_hop_base = env_hop
+                    env_hop_locked = True
         except Exception:
             ctc_hop_base = 1.5
+            env_hop_locked = False
         ctc_hop_state = {"cur": ctc_hop_base, "ema": 0.0, "fast_streak": 0, "lbLastT": -1e9}
-        inc_uvr_buf = vocal_iso.IncrementalUvrBuffer(sr=SAMPLE_RATE)
+        inc_uvr_buf = vocal_iso.IncrementalUvrBuffer(sr=SAMPLE_RATE, chunk_core_sec=5.5, rpad_sec=0.30, fade_sec=0.25, max_step_sec=4.95)
         worship_buf = vocal_iso.RollingWorshipBuffer(window_sec=8.0, hop_sec=3.0, sr=SAMPLE_RATE)
         worship_ctc_buf = vocal_iso.RollingWorshipBuffer(window_sec=11.5, hop_sec=ctc_hop_base, sr=SAMPLE_RATE)
         prev_worship = False
@@ -2949,9 +3313,11 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                     worship_ctc_buf.set_hop_sec(ctc_hop_base)
                     worship_ctc_buf.reset()
                     inc_uvr_buf.reset()
-                    with uvr_state_lock:
-                        uvr_slot[0] = None
-                        uvr_cache.update({"lp": None, "t": -1e9, "seq": 0, "blank": 0.90, "text": "", "isoSec": 0.0, "varDb": None, "soloStreak": 0, "lastSubmitT": -1e9})
+                    with w_slot_lock:
+                        w_slot["item"] = None
+                        w_slot["queued"] = False
+                        w_slot["qDrop"] = 0
+                    _reset_u_sched()
                     ctc_hop_state["cur"] = ctc_hop_base
                     ctc_hop_state["ema"] = 0.0
                     ctc_hop_state["fast_streak"] = 0
@@ -2969,8 +3335,19 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                     win_np = worship_ctc_buf.push(chunk) if ctc_ready else worship_buf.push(chunk)
                     if win_np is not None and float(np.max(np.abs(win_np))) >= 0.002:
                         h_snap = gain.health(t_audio)
-                        # Avoid queue buildup if CPU is slow: keep only the freshest window
-                        if work_q.qsize() < 2:
+                        if ctc_ready:
+                            # 1-slot overwrite-oldest (latest-wins): never drops newest hop, caps qWait <= decodeSec
+                            need_wake = False
+                            with w_slot_lock:
+                                if w_slot["item"] is not None:
+                                    w_slot["qDrop"] += 1
+                                w_slot["item"] = (win_np, "", t_audio, t_audio, "worship_roll_8s", time.perf_counter(), h_snap, False)
+                                if not w_slot["queued"]:
+                                    w_slot["queued"] = True
+                                    need_wake = True
+                            if need_wake:
+                                work_q.put("__worship_ctc__")
+                        elif work_q.qsize() < 2:
                             work_q.put((win_np, "", t_audio, t_audio, "worship_roll_8s", time.perf_counter(), h_snap, False))
                         if not ctc_ready and (worship_wh_ref[0] is not None or vocal_iso.is_worship_whisper_installed()):
                             with wh_lock:
@@ -3043,12 +3420,9 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
         finally:
             wh_stop.set()
             wh_wake.set()
-            uvr_stop.set()
-            uvr_wake.set()
             work_q.put(None)
             decode_worker.join(timeout=10.0)
             wh_worker.join(timeout=2.0)
-            uvr_worker.join(timeout=3.0)
             pool.shutdown(wait=False)
             if src is not None:
                 try:
@@ -3239,10 +3613,10 @@ def main():
                 refiner_mode="parakeet",
                 parakeet_dir=args.parakeet_dir,
             )
-            default_ml_threads = min(4, max(1, effective_cores - 1))
+            default_ml_threads = min(4, max(2, _get_physical_core_count()))
             ml_threads = args.ml_threads if args.ml_threads is not None else default_ml_threads
             ml_threads = min(max(1, ml_threads), max(1, effective_cores))
-            ml_recognizer = build_malayalam_recognizer(args.ml_model_dir, threads=ml_threads)
+            ml_recognizer, shared_ort_scorer = _build_unified_ml_backend(args.ml_model_dir, ml_threads)
             sv_recognizer = None
             if args.sv_model_dir:
                 # Optional extra engine: a load failure must never stop the app, only drop the extra transcript.
@@ -3267,6 +3641,7 @@ def main():
                     power_optout=True,
                     adaptive_ep=not args.no_adaptive_ep,
                     sv_recognizer=sv_recognizer,
+                    shared_ort_scorer=shared_ort_scorer,
                 )
             elif args.standby:
                 _run_ml_service_standby_daemon(
@@ -3276,6 +3651,7 @@ def main():
                     max_utt_sec=args.ml_max_utt_sec,
                     deadline_sec=args.deadline_sec,
                     sv_recognizer=sv_recognizer,
+                    shared_ort_scorer=shared_ort_scorer,
                 )
             else:
                 emit({"type": "error", "error": "Direct --language ml-service live mode requires --standby or --wav."})
