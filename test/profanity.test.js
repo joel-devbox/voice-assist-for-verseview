@@ -39,4 +39,19 @@ test('the operator screen, the log and diagnostics never carry a rude word, whil
   // parsing is unchanged: the reference in the same sentence is still found
   const card = events.find((e) => e.type === 'verse' || e.type === 'match' || e.type === 'verses');
   assert.ok(card || events.some((e) => e.type === 'final'));
+
+  // Release builds (diagnosticsAvailable=false) still log profanity-masked Manglish altRoman
+  const relAsr = new StreamAsrManager(bibleStore);
+  relAsr.diagnosticsAvailable = false;
+  relAsr.diagnostics = false;
+  const relLogged = [];
+  relAsr.logStream = { write: (line) => relLogged.push(line) };
+  relAsr.processText('gibberish', 'final', 7, 0, 'mic', {
+    altText: '\u0d38\u0d19\u0d4d\u0d15\u0d40\u0d7c\u0d24\u0d4d\u0d24\u0d28\u0d02 shit',
+    altLang: 'ml',
+  });
+  const relEntry = JSON.parse(relLogged[0]);
+  assert.equal(relEntry.altText, undefined);
+  assert.ok(relEntry.altRoman && relEntry.altRoman.includes('***'));
+  assert.doesNotMatch(relLogged.join(''), /shit/i);
 });

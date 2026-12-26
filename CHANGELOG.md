@@ -2,6 +2,13 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.14] - 2026-12-26 (Pre-Release)
+### Fixed
+- **Battery / thermally-throttled Worship `hop=3.0s` tier (`service/stream_asr.py`):** Extended `hop_steps` to `(1.5, 2.0, 2.2, 2.6, 3.0)` with tiered saturation hysteresis (`overSatStreak >= 4` at `K=2, dutyEma > 1.01`, or `qHighStreak >= 2`), raised `uv_age_max` cap `8.2 -> 9.6 s`, and moved thermal-pause gate to `eff_hop >= 2.95` (keeps AC at `2.6 s` while stepping throttled laptops to `3.0 s`).
+- **Pre-book ordinal Psalm parsing (`lib/refparse/decoder.js`):** Accepts bare verse ranges/lists directly after `<ordinal> BOOK` without requiring `verse`/`vaakyam` (`24th psalm 2 to 3`, `100th psalm 2 to 4`, Malayalam *irupaththi naalaam / nooraam sangkeerththanam ...*) and blocks bare-chapter `A3` / 2-token fuzzy `bTag` hijacks (`100th psalm 2 3 to 4` no longer emits `Psalm 2:3-4`).
+### Added
+- **Release JSONL Manglish `altRoman` logging (`lib/streamAsrManager.js`):** Logs profanity-masked Manglish `altRoman` on `final` entries in `session-*.jsonl` even in release builds (`VV_RELEASE=1`), without altering UI events or schema.
+
 ## [1.0.0-rc.13] - 2026-12-26 (Pre-Release)
 ### Fixed
 - **First-run English model SHA-256 mismatch (`scripts/download-models.js`, `scripts/setup.ps1`):** Updated `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2` SHA-256 to `32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775` (`482,423,982` B) after upstream `k2-fsa/sherpa-onnx` split `encoder.int8.onnx` into graph + external weights on `2026-12-25` (verified English speech decode with `sherpa-onnx 2.0.3`).

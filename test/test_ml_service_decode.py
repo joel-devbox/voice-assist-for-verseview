@@ -552,6 +552,31 @@ class VocalIsoTests(unittest.TestCase):
             self.assertEqual(seen_lens[-1], len(win))
             self.assertTrue(inc.last_stats()["uvFull"])
 
+    def test_incremental_uvr_step_6s_battery_hop30(self):
+        from unittest import mock
+        import numpy as np
+        import vocal_iso
+
+        sr = 16000
+        inc = vocal_iso.IncrementalUvrBuffer(sr=sr, chunk_core_sec=5.5, rpad_sec=0.30, fade_sec=0.30, max_step_sec=4.95)
+        win = (0.25 * np.sin(2 * np.pi * 440.0 * np.arange(int(11.5 * sr), dtype=np.float32) / sr)).astype(np.float32)
+        seen_lens = []
+
+        def fake_uvr(sep, x, sr=16000):
+            seen_lens.append(len(x))
+            return np.asarray(x, dtype=np.float32) * 0.5
+
+        with mock.patch.object(vocal_iso, "_raw_uvr_16k", side_effect=fake_uvr):
+            inc.isolate(object(), win, 11.5, single_chunk_only=True)
+            # K=2 at hop=3.0s -> 6.0s gap (> 4.95s max_step_sec) stays 1 chunk, finite, non-zero on newest 5.5s core
+            out, _ = inc.isolate(object(), win, 11.5 + 6.0, single_chunk_only=True)
+            self.assertEqual(len(out), len(win))
+            self.assertEqual(seen_lens[-1], int(round(5.8 * sr)))
+            self.assertFalse(inc.last_stats()["uvFull"])
+            self.assertTrue(np.all(np.isfinite(out)))
+            core_rms = float(np.sqrt(np.mean(out[-int(5.5 * sr):] ** 2)))
+            self.assertGreater(core_rms, 0.01)
+
     def test_downsample_to_16k_rejects_above_nyquist_aliasing(self):
         import numpy as np
         import audio_sources

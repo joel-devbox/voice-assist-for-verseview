@@ -2691,7 +2691,7 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
             "stats": {}, "pendingUv": None,
             "phase": 0, "k": 1 if worship_meta_ref["physCores"] >= 6 else 2,
             "emaBp": 0.0, "emaUvr": 0.0, "emaUvCtc": 0.0, "emaDuty": 0.0,
-            "overBpStreak": 0, "underDutyStreak": 0, "qHighStreak": 0,
+            "overBpStreak": 0, "underDutyStreak": 0, "qHighStreak": 0, "overSatStreak": 0,
             "kOverStreak": 0, "kUnderStreak": 0,
             "overCycleStreak": 0, "pauseUntil": -1e9, "pauseDur": 15.0,
             "probeActive": False, "soloStartT": None, "lastSubmitT": -1e9,
@@ -2705,7 +2705,7 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                 "stats": {}, "pendingUv": None,
                 "phase": 0, "k": 1 if worship_meta_ref["physCores"] >= 6 else 2,
                 "emaBp": 0.0, "emaUvr": 0.0, "emaUvCtc": 0.0, "emaDuty": 0.0,
-                "overBpStreak": 0, "underDutyStreak": 0, "qHighStreak": 0,
+                "overBpStreak": 0, "underDutyStreak": 0, "qHighStreak": 0, "overSatStreak": 0,
                 "kOverStreak": 0, "kUnderStreak": 0,
                 "overCycleStreak": 0, "pauseUntil": -1e9, "pauseDur": 15.0,
                 "probeActive": False, "soloStartT": None, "lastSubmitT": -1e9,
@@ -2750,7 +2750,7 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                             hop_cfg = float(ctc_hop_state["cur"])
                             eff_hop = max(1.6, round(hop_cfg / 0.2) * 0.2)
                             k_cur = int(u_sched["k"])
-                            uv_age_max = min(8.2, max(5.0, k_cur * eff_hop + eff_hop + 0.4))
+                            uv_age_max = min(9.6, max(5.0, k_cur * eff_hop + eff_hop + 0.4))
                             uv_state = "ok"
                             uv_cadence = False
                             uv_ctc_sec_this = 0.0
@@ -3024,6 +3024,7 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                             duty = (est_k1 if k_cur == 1 else est_k2) / max(eff_hop, 0.5)
                             u_sched["emaDuty"] = _ewma(u_sched["emaDuty"], duty)
                             u_sched["qHighStreak"] = u_sched["qHighStreak"] + 1 if q_wait >= 1.8 else 0
+                            u_sched["overSatStreak"] = u_sched["overSatStreak"] + 1 if (k_cur == 2 and u_sched["emaDuty"] > 1.01) else 0
                             if (u_sched["emaBp"] > 0.52 * eff_hop) or (k_cur == 2 and u_sched["emaDuty"] > 0.96) or (q_wait >= 1.4):
                                 u_sched["overBpStreak"] += 1
                                 u_sched["underDutyStreak"] = 0
@@ -3035,12 +3036,19 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                                 u_sched["underDutyStreak"] = 0
 
                             if not env_hop_locked:
-                                hop_steps = (1.5, 2.0, 2.2, 2.6)
+                                hop_steps = (1.5, 2.0, 2.2, 2.6, 3.0)
                                 if (u_sched["overBpStreak"] >= 2 or u_sched["qHighStreak"] >= 2) and hop_cfg < 2.6:
-                                    nxt = next((h for h in hop_steps if h > hop_cfg + 0.05), 2.6)
+                                    nxt = next((h for h in hop_steps if h > hop_cfg + 0.05 and h <= 2.6), 2.6)
                                     ctc_hop_state["cur"] = nxt
                                     worship_ctc_buf.set_hop_sec(nxt)
                                     u_sched["overBpStreak"] = 0
+                                    u_sched["overSatStreak"] = 0
+                                    u_sched["qHighStreak"] = 0
+                                elif (u_sched["overSatStreak"] >= 4 or u_sched["qHighStreak"] >= 2) and hop_cfg < 3.0:
+                                    ctc_hop_state["cur"] = 3.0
+                                    worship_ctc_buf.set_hop_sec(3.0)
+                                    u_sched["overBpStreak"] = 0
+                                    u_sched["overSatStreak"] = 0
                                     u_sched["qHighStreak"] = 0
                                 elif u_sched["underDutyStreak"] >= 20 and hop_cfg > ctc_hop_base + 0.05:
                                     prv = max((h for h in hop_steps if h < hop_cfg - 0.05), default=ctc_hop_base)
@@ -3048,8 +3056,8 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                                     worship_ctc_buf.set_hop_sec(ctc_hop_state["cur"])
                                     u_sched["underDutyStreak"] = 0
 
-                            # Only trip thermal pause after hop_sec has already stepped up to 2.6 s
-                            if not paused and u_sched["emaUvr"] > 0.0 and eff_hop >= 2.55 and (
+                            # Only trip thermal pause after hop_sec has already stepped up to 3.0 s
+                            if not paused and u_sched["emaUvr"] > 0.0 and eff_hop >= 2.95 and (
                                 (k_cur == 2 and u_sched["emaDuty"] > 1.18) or u_sched["qHighStreak"] >= 3
                             ):
                                 u_sched["overCycleStreak"] += 1

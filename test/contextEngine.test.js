@@ -2639,3 +2639,26 @@ test('Dec 20 fixes: 2-hit quote anchor locks unannounced chapter for adutha vaak
   assert.equal(nextV[0].ref.chapter, 96);
   assert.equal(nextV[0].ref.verse, 12);
 });
+
+test('pre-book ordinal Psalm bare range/list works without verse keyword and rejects stray chapter hijack', () => {
+  const fmt = (ev) => `${ev.ref.bookNum}:${ev.ref.chapter}:${ev.ref.verse}${ev.ref.verseEnd ? '-' + ev.ref.verseEnd : ''}`;
+  const runEn = (text) => {
+    const ce = new ContextEngine({ bibleStore, parserMode: 'v2' });
+    return ce.process({ type: 'final', text, tStart: 10, tEnd: 12 }).map(fmt);
+  };
+  assert.deepEqual(runEn('24th psalm 2 to 3'), ['19:24:2-3']);
+  assert.deepEqual(runEn('100th psalm 2 to 4'), ['19:100:2-4']);
+  assert.deepEqual(runEn('100th psalm 2 3 to 4'), []);
+  assert.deepEqual(runEn('24th psalm verse 2 to 3'), ['19:24:2-3']);
+
+  const runMl = (text) => {
+    const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service' });
+    return ce.process({ type: 'final', text, tStart: 10, tEnd: 12, language: 'ml-service' }).map(fmt);
+  };
+  // irupaththi naalaam sangkeerththanam rantu thottu moonnu vare
+  const ml24 = '\u0d07\u0d30\u0d41\u0d2a\u0d24\u0d4d\u0d24\u0d3f \u0d28\u0d3e\u0d32\u0d3e\u0d02 \u0d38\u0d19\u0d4d\u0d15\u0d40\u0d7c\u0d24\u0d4d\u0d24\u0d28\u0d02 \u0d30\u0d23\u0d4d\u0d1f\u0d41 \u0d24\u0d4a\u0d1f\u0d4d\u0d1f\u0d4d \u0d2e\u0d42\u0d28\u0d4d\u0d28\u0d41 \u0d35\u0d30\u0d46';
+  // nooraam sangkeerththanam rantu thottu naalu vare
+  const ml100 = '\u0d28\u0d42\u0d31\u0d3e\u0d02 \u0d38\u0d19\u0d4d\u0d15\u0d40\u0d7c\u0d24\u0d4d\u0d24\u0d28\u0d02 \u0d30\u0d23\u0d4d\u0d1f\u0d41 \u0d24\u0d4a\u0d1f\u0d4d\u0d1f\u0d4d \u0d28\u0d3e\u0d32\u0d41 \u0d35\u0d30\u0d46';
+  assert.deepEqual(runMl(ml24), ['19:24:2-3']);
+  assert.deepEqual(runMl(ml100), ['19:100:2-4']);
+});
