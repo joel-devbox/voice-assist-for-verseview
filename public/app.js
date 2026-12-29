@@ -22,7 +22,7 @@ function updateModelBanner(msg, uiLang) {
   lastStatusForBanner = msg;
   const inst = msg.modelInstall || { state: 'idle' };
   const needEnglish = msg.installed === false;
-  const needMl = !needEnglish && uiLang === 'ml-service' && msg.mlInstalled === false;
+  const needMl = !needEnglish && uiLang === 'ml-service' && (msg.mlInstalled === false || msg.svInstalled === false);
   const text = $('modelBannerText');
   const btn = $('modelBannerBtn');
   const bar = $('modelBannerBar');
@@ -49,7 +49,10 @@ function updateModelBanner(msg, uiLang) {
     btn.dataset.kind = 'english';
   } else if (needMl) {
     banner.style.display = 'flex';
-    text.textContent = 'The Malayalam speech models are not installed yet (about 760 MB, one-time download).';
+    const onlySv = msg.mlInstalled === true && msg.svInstalled === false;
+    text.textContent = onlySv
+      ? 'The second Malayalam speech model (SraVaani) is not installed yet (about 660 MB, one-time download).'
+      : 'The Malayalam speech models are not installed yet (about 760 MB, one-time download).';
     btn.textContent = 'Download Malayalam models';
     btn.dataset.kind = 'malayalam';
   } else {
@@ -162,7 +165,7 @@ async function loadInitialConfig() {
     if (aboutMeta) {
       const sec = cfg.secondaryBible ? ` + ${cfg.secondaryBible}` : ' (Single version)';
       aboutMeta.innerHTML = `
-        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.11'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
+        <div><strong>Version:</strong> v${cfg.appVersion || '1.0.0-rc.15'} &middot; <strong>Parser:</strong> ${cfg.parser || 'v2'}</div>
         <div><strong>VerseVIEW Bibles:</strong> ${cfg.primaryBible || 'English (KJV)'}${sec}</div>
       `;
     }
@@ -353,6 +356,9 @@ function connectEventStream() {
       if (typeof msg.speculativePreview === 'boolean' && $('speculativePreviewToggle')) {
         $('speculativePreviewToggle').checked = msg.speculativePreview;
       }
+      if (typeof msg.mlRefSpotter === 'boolean' && $('mlRefSpotterToggle')) {
+        $('mlRefSpotterToggle').checked = msg.mlRefSpotter;
+      }
       if (typeof msg.diagnosticsAvailable === 'boolean') {
         diagnosticsOn = Boolean(msg.diagnostics);
         if ($('diagnoseBtn')) {
@@ -388,6 +394,7 @@ function connectEventStream() {
         sermonContext = msg.context;
         updateContextBadge();
       }
+      if (window.worshipUi) window.worshipUi.onMessage(msg);
       return;
     }
 
@@ -1001,6 +1008,10 @@ document.addEventListener('keydown', (e) => {
 
 $('speculativePreviewToggle')?.addEventListener('change', async (e) => {
   await apiPost('/api/settings', { speculativePreview: e.target.checked });
+});
+
+$('mlRefSpotterToggle')?.addEventListener('change', async (e) => {
+  await apiPost('/api/settings', { mlRefSpotter: e.target.checked });
 });
 
 $('whyNotToggle')?.addEventListener('change', (e) => {

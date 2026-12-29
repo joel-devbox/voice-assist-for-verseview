@@ -682,6 +682,7 @@ class WorshipCtcScorer:
                 "slide": sl["slide"],
                 "group": sl["group"],
                 "isChorus": sl["isChorus"],
+                "tokLen": len(sl["fg"]),
                 "uv": round(float(su_arr[i]), 5),
                 "bp": round(float(sb_arr[i]), 5),
                 "bias": round(float(sl["bias"]), 5),

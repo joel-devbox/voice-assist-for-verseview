@@ -2662,3 +2662,111 @@ test('pre-book ordinal Psalm bare range/list works without verse keyword and rej
   assert.deepEqual(runMl(ml24), ['19:24:2-3']);
   assert.deepEqual(runMl(ml100), ['19:100:2-4']);
 });
+
+test('Dec 27 parser fixes: numbered joon/juun, yashaya+madhaaya, samgeeththa+moonnil, and negative guards', () => {
+  const fmt = (ev) => `${ev.ref.bookNum}:${ev.ref.chapter}:${ev.ref.verse}${ev.ref.verseEnd ? '-' + ev.ref.verseEnd : ''}`;
+  const runMl = (text) => {
+    const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', quoteMatcher: false, followReading: false });
+    return {
+      evs: ce.process({ type: 'final', text, tStart: 10, tEnd: 12, language: 'ml-service' }).map(fmt),
+      state: ce.getState(),
+    };
+  };
+
+  // 1. "onnu juun naalanre pathinettum" -> 1 John 4:18
+  const j1418 = '\u0D12\u0D28\u0D4D\u0D28\u0D4D \u0D1C\u0D42\u0D7A \u0D28\u0D3E\u0D32\u0D28\u0D4D\u0D31\u0D46 \u0D2A\u0D24\u0D3F\u0D28\u0D46\u0D1F\u0D4D\u0D1F\u0D41\u0D02 \u0D15\u0D3E\u0D23\u0D41\u0D28\u0D4D\u0D28\u0D41\u0D23\u0D4D\u0D1F\u0D4D';
+  assert.deepEqual(runMl(j1418).evs, ['62:4:18']);
+
+  // 2. "yashaya pravachanam naalpaththi onnaam madhaaya paththaam vaakyam" -> Isaiah 41:10
+  const isa4110 = '\u0D2F\u0D36\u0D2F \u0D2A\u0D4D\u0D30\u0D35\u0D1A\u0D28\u0D02 \u0D28\u0D3E\u0D7D\u0D2A\u0D24\u0D4D\u0D24\u0D3F \u0D12\u0D28\u0D4D\u0D28\u0D3E\u0D02 \u0D2E\u0D27\u0D3E\u0D2F \u0D2A\u0D24\u0D4D\u0D24\u0D3E\u0D02 \u0D35\u0D3E\u0D15\u0D4D\u0D2F\u0D02';
+  assert.deepEqual(runMl(isa4110).evs, ['23:41:10']);
+
+  // 3. "samgeeththa irupaththi moonnil parayunnuntu" -> anchors Psalm 23 context cleanly
+  const ps23 = '\u0D38\u0D02\u0D17\u0D47\u0D24\u0D4D\u0D24 \u0D07\u0D30\u0D41\u0D2A\u0D24\u0D4D\u0D24\u0D3F \u0D2E\u0D42\u0D28\u0D4D\u0D28\u0D3F\u0D7D \u0D2A\u0D31\u0D2F\u0D41\u0D28\u0D4D\u0D28\u0D41\u0D23\u0D4D\u0D1F\u0D4D';
+  const rPs23 = runMl(ps23);
+  assert.equal(rPs23.state.bookNum, 19);
+  assert.equal(rPs23.state.chapter, 23);
+
+  // 4. Negative guards: bare month "juun naalu" (June 4), bare "onnum illa", "sangeetham 5" (music), and "ettil" != Ezekiel
+  const bareJune = '\u0D1C\u0D42\u0D7A \u0D28\u0D3E\u0D32\u0D4D \u0D2E\u0D3E\u0D38\u0D02';
+  assert.deepEqual(runMl(bareJune).evs, []);
+  assert.equal(runMl(bareJune).state.bookNum, null);
+
+  const bareOnnum = '\u0D12\u0D28\u0D4D\u0D28\u0D41\u0D02 \u0D07\u0D32\u0D4D\u0D32';
+  assert.deepEqual(runMl(bareOnnum).evs, []);
+
+  const music5 = '\u0D38\u0D02\u0D17\u0D40\u0D24\u0D02 \u0D05\u0D1E\u0D4D\u0D1A\u0D4D \u0D2A\u0D3E\u0D1F\u0D3E\u0D02';
+  assert.deepEqual(runMl(music5).evs, []);
+  assert.equal(runMl(music5).state.bookNum, null);
+
+  const { tagWindow } = require('../lib/refparse/tagger');
+  const { TokenStream } = require('../lib/refparse/tokenStream');
+  const ts = new TokenStream({});
+  ts.push({ type: 'final', text: '\u0D06\u0D31\u0D3F\u0D7D \u0D0E\u0D1F\u0D4D\u0D1F\u0D3F\u0D7D', tStart: 1, tEnd: 2, language: 'ml' });
+  const tags = tagWindow(ts.getTokens(), [], {});
+  assert.equal(tags.some((t) => t.type === 'BOOK' && t.book?.num === 26), false, 'ettil must never tag Ezekiel');
+});
+
+test('Dec 27 QuoteMatcher guards: blocks weak far-backward jump and Parakeet EN hallucination during ML session', () => {
+  if (!bibleStore.hasLoadedDb) return;
+  const ce = new ContextEngine({ bibleStore, parserMode: 'v2', language: 'ml-service', quoteMatcher: true, followReading: false });
+
+  // Establish active Malayalam session + active anchor 1 Corinthians 11:24
+  ce.process({ type: 'final', text: '1 Corinthians 11:24', altText: '\u0D12\u0D28\u0D4D\u0D28\u0D4D \u0D15\u0D4A\u0D30\u0D3F\u0D28\u0D4D\u0D24\u0D4D\u0D2F\u0D7C', altLang: 'ml', tStart: 1, tEnd: 3 });
+  assert.equal(ce.getState().bookNum, 46);
+  assert.equal(ce.getState().chapter, 11);
+  assert.equal(ce.getState().verse, 24);
+
+  // Feed 4 Malayalam utterances to mark active ML session, including 1 Cor 10:16 whole-bible hit followed by short snippet
+  const mlPad = '\u0D28\u0D2E\u0D4D\u0D2E\u0D41\u0D1F\u0D46 \u0D15\u0D7C\u0D24\u0D4D\u0D24\u0D3E\u0D35\u0D3E\u0D2F \u0D2F\u0D47\u0D36\u0D41';
+  for (let k = 0; k < 3; k++) {
+    ce.process({ type: 'final', text: mlPad, altText: mlPad, altLang: 'ml', tStart: 5 + k * 4, tEnd: 8 + k * 4 });
+  }
+  // 1 Cor 10:16 quote (whole_bible, different chapter from 1 Cor 11)
+  const q1016 = ce.process({
+    type: 'final',
+    text: '\u0D15\u0D4D\u0D30\u0D3F\u0D38\u0D4D\u0D24\u0D41\u0D35\u0D3F\u0D28\u0D4D\u0D31\u0D46 \u0D36\u0D30\u0D40\u0D30\u0D24\u0D4D\u0D24\u0D3F\u0D28\u0D4D\u0D31\u0D46 \u0D15\u0D42\u0D1F\u0D4D\u0D1F\u0D3E\u0D2F\u0D4D\u0D2E \u0D05\u0D32\u0D4D\u0D32\u0D2F\u0D4B \u0D05\u0D2A\u0D4D\u0D2A\u0D02 \u0D12\u0D28\u0D4D\u0D28\u0D3E\u0D2F\u0D3F\u0D30\u0D3F\u0D15\u0D4D\u0D15\u0D41\u0D28\u0D4D\u0D28\u0D24\u0D41\u0D2A\u0D4B\u0D32\u0D46',
+    tStart: 20,
+    tEnd: 24,
+  });
+  assert.equal(q1016.length, 1);
+  assert.equal(q1016[0].ref.chapter, 10);
+  assert.equal(q1016[0].ref.verse, 16);
+
+  // Next short snippet must NOT join with 10:16 and jump -21 verses backwards to 1 Cor 11:3
+  const no113 = ce.process({
+    type: 'final',
+    text: '\u0D12\u0D30\u0D41 \u0D36 \u0D28\u0D41\u0D1F\u0D46 \u0D06\u0D2E\u0D3E\u0D35\u0D3F\u0D28\u0D4D\u0D31\u0D46\u0D2F\u0D41\u0D02 \u0D36\u0D24\u0D4D\u0D24\u0D3F\u0D28\u0D4D\u0D31\u0D46 \u0D35\u0D40\u0D24\u0D4D\u0D24\u0D3F\u0D28\u0D41 \u0D35\u0D47\u0D23\u0D4D\u0D1F\u0D3F',
+    tStart: 25,
+    tEnd: 28,
+  });
+  assert.equal(no113.length, 0, 'Weak far backward jump to 1 Cor 11:3 must be blocked');
+
+  // Direct QuoteMatcher check: far backward jump (-21 verses, 2 words, score=1.693) to 1 Cor 11:3 is blocked,
+  // falling cleanly through to the true whole-bible match (1 Cor 10:16, 5 words, preview-only)
+  const qm = ce._ensureQuoteMatcher();
+  qm.ensureBuilt('ml');
+  const joinedStr = '\u0D15\u0D4D\u0D30\u0D3F\u0D38\u0D4D\u0D24\u0D41\u0D35\u0D3F\u0D28\u0D4D\u0D31\u0D46 \u0D36\u0D39\u0D40\u0D30\u0D24\u0D4D\u0D24\u0D3F\u0D28\u0D4D\u0D31\u0D46 \u0D15\u0D42\u0D1F\u0D4D\u0D1F\u0D3E\u0D2F\u0D4D\u0D2E \u0D05\u0D32\u0D4D\u0D32\u0D2F\u0D4B \u0D05\u0D2A\u0D4D\u0D2A\u0D02 \u0D12\u0D28\u0D4D\u0D28\u0D3E\u0D2F\u0D3F\u0D30\u0D3F\u0D15\u0D4D\u0D15\u0D41\u0D28\u0D4D\u0D28\u0D2A\u0D32\u0D46 \u0D12\u0D30\u0D41 \u0D36 \u0D28\u0D41\u0D1F\u0D46 \u0D06\u0D2E\u0D3E\u0D35\u0D3F\u0D28\u0D4D\u0D31\u0D46\u0D2F\u0D41\u0D02 \u0D36\u0D24\u0D4D\u0D24\u0D3F\u0D28\u0D4D\u0D31\u0D46 \u0D35\u0D40\u0D24\u0D4D\u0D24\u0D3F\u0D28\u0D41 \u0D35\u0D47\u0D23\u0D4D\u0D1F\u0D3F';
+  const directRes = qm.match(joinedStr, { language: 'ml', contextBookNum: 46, contextChapter: 11, contextVerse: 24 });
+  assert.notEqual(directRes && directRes.chapter === 11 && directRes.verse === 3, true);
+  assert.equal(directRes && directRes.chapter, 10);
+  assert.equal(directRes && directRes.verse, 16);
+  assert.equal(directRes && directRes.previewOnly, true);
+
+  // Genuine nearby sequential verse 1 Cor 11:25 STILL confirms cleanly!
+  const q1125 = ce.process({
+    type: 'final',
+    text: '\u0D2A\u0D3E\u0D32\u0D02 \u0D15\u0D34\u0D1E\u0D4D\u0D1E \u0D36\u0D47\u0D37\u0D02 \u0D2A\u0D3E\u0D28\u0D2A\u0D3E\u0D24\u0D4D\u0D30\u0D02 \u0D15\u0D30\u0D15\u0D33\u0D46\u0D1F\u0D41\u0D24\u0D4D\u0D24\u0D41 \u0D08 \u0D2A\u0D3E\u0D32\u0D2A\u0D3E\u0D24\u0D4D\u0D30\u0D02 \u0D0E\u0D28\u0D4D\u0D31\u0D46 \u0D30\u0D15\u0D4D\u0D24\u0D24\u0D4D\u0D24\u0D3F\u0D7D \u0D2A\u0D41\u0D24\u0D3F\u0D2E\u0D3E\u0D15\u0D41\u0D28\u0D4D\u0D28\u0D41',
+    tStart: 32,
+    tEnd: 36,
+  });
+  assert.equal(q1125.length, 1);
+  assert.equal(q1125[0].ref.chapter, 11);
+  assert.equal(q1125[0].ref.verse, 25);
+
+  // Parakeet English hallucination when ML is empty inside active ML session does NOT trigger John 16:7
+  const enHal1 = ce.process({ type: 'final', text: 'I tell you the truth it is', tStart: 40, tEnd: 43 });
+  const enHal2 = ce.process({ type: 'final', text: "You borrow it. You for it, I tell you you don't make no less.", tStart: 44, tEnd: 47 });
+  assert.equal(enHal1.length, 0);
+  assert.equal(enHal2.length, 0);
+});

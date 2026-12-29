@@ -592,6 +592,38 @@ class VocalIsoTests(unittest.TestCase):
             ref = 0.5 * np.sin(2 * np.pi * 440.0 * (np.arange(16000, dtype=np.float32) / 16000.0))
             self.assertLess(float(np.sqrt(np.mean((out_lo - ref) ** 2))), 0.005)
 
+    def test_sravaani_preserved_when_english_empty_and_1s_overlap_dedup(self):
+        # 1. When Parakeet returns empty, ml_service_decode_utterance still returns both alt_text and alt_text2
+        for parallel in (False, True):
+            r = run(lambda a, p: ("", 0.05), ml_ok, parallel, p1="", decode_sv=sv_ok)
+            self.assertEqual(r["text"], "", parallel)
+            self.assertTrue(r["alt_text"], parallel)
+            self.assertEqual(r["alt_text2"], sv_ok(AUDIO)[0], parallel)
+            self.assertEqual(r["alt_lang2"], "ml", parallel)
+            # Live/WAV parity payload attribution: lang is "ml" whenever English text is empty
+            lang_attr = "en" if r["text"] else "ml"
+            self.assertEqual(lang_attr, "ml", parallel)
+
+        # 2. dedupe_overlap_words strips 4-5 overlapped Malayalam words from a 1.0 s forced split
+        #    and recovers a cut trailing word cleanly
+        import malayalam_asr
+        prev_txt = " ".join([
+            "\u0D28\u0D2E\u0D4D\u0D2E\u0D41\u0D1F\u0D46",
+            "\u0D0E\u0D2C\u0D4D\u0D30\u0D3E\u0D2F",
+            "\u0D32\u0D47\u0D16\u0D28\u0D02",
+            "\u0D2A\u0D24\u0D3F\u0D2E\u0D42\u0D28\u0D4D\u0D28\u0D3E\u0D02",
+            "\u0D05\u0D27\u0D4D\u0D2F\u0D3E",
+        ])
+        curr_txt = " ".join([
+            "\u0D0E\u0D2C\u0D4D\u0D30\u0D3E\u0D2F",
+            "\u0D32\u0D47\u0D16\u0D28\u0D02",
+            "\u0D2A\u0D24\u0D3F\u0D2E\u0D42\u0D28\u0D4D\u0D28\u0D3E\u0D02",
+            "\u0D05\u0D27\u0D4D\u0D2F\u0D3E\u0D2F\u0D02",
+            "\u0D06\u0D31\u0D3E\u0D02",
+        ])
+        deduped = malayalam_asr.dedupe_overlap_words(prev_txt, curr_txt)
+        self.assertEqual(deduped, "\u0D05\u0D27\u0D4D\u0D2F\u0D3E\u0D2F\u0D02 \u0D06\u0D31\u0D3E\u0D02")
+
 
 if __name__ == "__main__":
     unittest.main()

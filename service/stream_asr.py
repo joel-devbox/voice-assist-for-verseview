@@ -1891,11 +1891,11 @@ def _run_ml_wav_concurrent_replay(
                 carry = []
                 had_overlap = next_has_overlap
                 next_has_overlap = False
-                if ep_reason == "cap_8s_split" and len(utt_frames) > 7:
+                if ep_reason == "cap_8s_split" and len(utt_frames) > 10:
                     head, carry = _split_at_lowest_energy(utt_frames, tail_window=5)
                     audio_np = np.concatenate(head) if head else None
-                    # Retain 0.4 s (2 x 200 ms frames) overlap across the forced split so cut words are heard whole
-                    overlap = head[-2:] if len(head) >= 2 else list(head)
+                    # Retain 1.0 s (5 x 200 ms frames) overlap across the forced split so cut words & book+chapter phrases are heard whole
+                    overlap = head[-5:] if len(head) >= 5 else list(head)
                     carry = list(overlap) + list(carry)
                     next_has_overlap = bool(overlap)
                 else:
@@ -2363,10 +2363,11 @@ def _run_ml_service_wav_concurrent_replay(
                 # Never resurrect Pass-1 Zipformer silence hallucinations ("AND") when Pass-2 ran cleanly and returned empty
                 p1_fallback = p1_text if (en_refiner is None or res["en_errors"] > 0) else ""
                 out_text = text or p1_fallback or ""
-                if out_text or alt_text:
+                alt_text2 = res["alt_text2"]
+                if out_text or alt_text or alt_text2:
                     ev_obj = {
                         "type": "final",
-                        "text": out_text or alt_text,
+                        "text": out_text or alt_text or alt_text2,
                         "rawText": p1_text or None,
                         "lang": lang if out_text else "ml",
                         "route": route,
@@ -2390,8 +2391,8 @@ def _run_ml_service_wav_concurrent_replay(
                     if out_text and alt_text:
                         ev_obj["altText"] = alt_text
                         ev_obj["altLang"] = alt_lang
-                    if out_text and res["alt_text2"]:
-                        ev_obj["altText2"] = res["alt_text2"]
+                    if alt_text2 and (out_text or alt_text):
+                        ev_obj["altText2"] = alt_text2
                         ev_obj["altLang2"] = res["alt_lang2"]
                         ev_obj["decodeSvSec"] = round(res["decode_sv_sec"], 4)
                     if skip_reason:
@@ -2488,10 +2489,10 @@ def _run_ml_service_wav_concurrent_replay(
                 had_overlap = next_has_overlap
                 next_has_overlap = False
                 carry = []
-                if ep_reason == "cap_8s_split" and len(utt_frames) > 7:
+                if ep_reason == "cap_8s_split" and len(utt_frames) > 10:
                     head, carry = _split_at_lowest_energy(utt_frames, tail_window=5)
                     audio_np = np.concatenate(head) if head else None
-                    overlap = head[-2:] if len(head) >= 2 else list(head)
+                    overlap = head[-5:] if len(head) >= 5 else list(head)
                     carry = list(overlap) + list(carry)
                     next_has_overlap = bool(overlap)
                 else:
@@ -3158,7 +3159,7 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                         "type": "final",
                         "text": final_txt,
                         "rawText": p1_text or None,
-                        "lang": "en",
+                        "lang": "en" if (res["text"] or p1_fallback) else "ml",
                         "route": res["route"],
                         "tAudio": round(t_aud, 3),
                         "tWall": round(decode_sec, 4),
@@ -3403,10 +3404,10 @@ def _run_ml_service_standby_daemon(p1_recognizer, en_refiner, ml_recognizer, max
                     had_overlap = next_has_overlap
                     next_has_overlap = False
                     carry = []
-                    if ep_reason == "cap_8s_split" and len(utt_frames) > 7:
+                    if ep_reason == "cap_8s_split" and len(utt_frames) > 10:
                         head, carry = _split_at_lowest_energy(utt_frames, tail_window=5)
                         audio_np = np.concatenate(head) if head else None
-                        overlap = head[-2:] if len(head) >= 2 else list(head)
+                        overlap = head[-5:] if len(head) >= 5 else list(head)
                         carry = list(overlap) + list(carry)
                         next_has_overlap = bool(overlap)
                     else:

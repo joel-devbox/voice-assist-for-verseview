@@ -3,7 +3,7 @@
 ; Bundles portable Node.js + embedded Python with hash-verified wheels.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0-rc.11"
+  #define AppVersion "1.0.0-rc.15"
 #endif
 #ifndef StagingDir
   #define StagingDir "staging"
@@ -35,9 +35,9 @@ LicenseFile={#StagingDir}\LICENSE
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
-Name: "downloadmodels"; Description: "Download the English offline speech models now (~800 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"; Flags: checkedonce
-Name: "downloadmalayalam"; Description: "Also download the Malayalam (Beta) speech models (~760 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"; Flags: checkedonce
-Name: "downloadvocal"; Description: "Also download optional Vocal Isolation for Worship mode (~30 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"; Flags: unchecked
+Name: "downloadmodels"; Description: "Download the English offline speech models now (~800 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"
+Name: "downloadmalayalam"; Description: "Also download the Malayalam (Beta) speech models (~760 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"
+Name: "downloadvocal"; Description: "Also download Vocal Isolation for Worship mode (~30 MB, SHA-256 verified)"; GroupDescription: "Offline speech models (internet needed once; afterwards everything runs offline):"
 
 [Files]
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -51,7 +51,7 @@ Name: "{userdesktop}\Voice Assist for VerseVIEW"; Filename: "{app}\VoiceAssist.e
 [Run]
 Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-models.js"""; WorkingDir: "{app}"; StatusMsg: "Downloading English speech models (~800 MB) — see progress window (takes 2–5 min)..."; Tasks: downloadmodels; Flags: waituntilterminated
 Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-malayalam-model.js"" --all"; WorkingDir: "{app}"; StatusMsg: "Downloading Malayalam speech models (~760 MB) — see progress window (takes 2–5 min)..."; Tasks: downloadmalayalam; Flags: waituntilterminated
-Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-vocal-model.js"""; WorkingDir: "{app}"; StatusMsg: "Downloading optional Vocal Isolation model (~30 MB) — see progress window..."; Tasks: downloadvocal; Flags: waituntilterminated
+Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\scripts\download-vocal-model.js"""; WorkingDir: "{app}"; StatusMsg: "Downloading Vocal Isolation model (~30 MB) — see progress window..."; Tasks: downloadvocal; Flags: waituntilterminated
 Filename: "{app}\VoiceAssist.exe"; Description: "Launch Voice Assist for VerseVIEW"; Flags: nowait postinstall skipifsilent
 
 [Code]

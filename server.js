@@ -206,6 +206,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.quoteMatcher === 'boolean') {
         asrManager.setQuoteMatcher(body.quoteMatcher);
       }
+      if (typeof body.mlRefSpotter === 'boolean') {
+        asrManager.setMlRefSpotter(body.mlRefSpotter);
+      }
       if (typeof body.diagnostics === 'boolean') {
         asrManager.setDiagnostics(body.diagnostics);
       }
@@ -293,7 +296,7 @@ const server = http.createServer(async (req, res) => {
         pinHint: auth.pin || '',
         asrInstalled: asrManager.isInstalled(),
         sessionToken: SESSION_TOKEN,
-        appVersion: PKG.version || '1.0.0-rc.11',
+        appVersion: PKG.version || '1.0.0-rc.15',
         parser: st.parser || 'v2',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',
         secondaryBible: bibleStore.secondaryVersionName || null,
@@ -320,7 +323,7 @@ const server = http.createServer(async (req, res) => {
       }
       const st = asrManager.getStatus();
       const out = exportLogsZip({
-        appVersion: PKG.version || '1.0.0-rc.11',
+        appVersion: PKG.version || '1.0.0-rc.15',
         parser: st.parser || 'v2',
         model: st.model || '',
         primaryBible: bibleStore.primaryVersionName || 'English (KJV)',

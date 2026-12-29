@@ -458,6 +458,16 @@ class MlRefSpotter:
             ch_vals = self._decode_nums(em_ext[w0:w1], True, 150)
             # Proximity to 'sankeerthanam' avoids consuming previous verse (e.g. Ps 49:1 -> 1)
             prox_cfg = (max(0, (s1_raw["t_end_f"] - w0) - 12), 0.025, False)
+            pre_best = max((v[0] for v in ch_vals.values()), default=-1e9)
+            if pre_best < 3.5:
+                w0_post = max(0, s1_raw["t_end_f"] - 4)
+                w1_post = min(em_ext.shape[0], s1_raw["t_end_f"] + 84)
+                if w1_post - w0_post >= 8:
+                    post_vals = self._decode_nums(em_ext[w0_post:w1_post], True, 150)
+                    post_best = max((v[0] for v in post_vals.values()), default=-1e9)
+                    if post_best >= 2.5 and post_best > pre_best:
+                        ch_vals = post_vals
+                        prox_cfg = (min(max(0, w1_post - w0_post - 1), 48), 0.020, True)
         else:
             w0 = max(0, s1_raw["t_end_f"] - 8)
             w1 = min(em_ext.shape[0], s1_raw["t_end_f"] + 90)

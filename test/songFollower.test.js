@@ -1359,3 +1359,77 @@ test('SongCtcTracker attenuated-UVR BP-dominant fallback recovers K=2 singing lo
     assert.equal(r.uvMode, 'U');
   }
 });
+
+test('SongCtcTracker shortSlideRefTok prevents 1-line orphan slides from false-locking or hijacking, while still matching when sung', () => {
+  const { SongCtcTracker } = require(path.join(__dirname, '..', 'lib', 'songs', 'songCtcTracker.js'));
+  const mkSong = (songIdx, nSlides) => ({
+    id: `s_${songIdx}`,
+    itemId: `i${songIdx}`,
+    title: `S${songIdx}`,
+    slides: Array.from({ length: nSlides }, (_, k) => ({
+      index: k, group: Math.floor(k / 2), isChorus: k < 2, text: `sw_${songIdx}_${k}`, lines: [`sw_${songIdx}_${k}`],
+    })),
+  });
+  const songs = [mkSong(0, 6), mkSong(1, 6)];
+  const mkScores = (overrides = {}) => {
+    const out = [];
+    for (let s = 0; s < 2; s++) {
+      for (let k = 0; k < 6; k++) {
+        const key = `${s}:${k}`;
+        const ov = overrides[key] || {};
+        // Song 1 slide 5 is a tiny 12-token 1-line orphan; all others are normal 45-token 2-line slides
+        const tokLen = (s === 1 && k === 5) ? 12 : 45;
+        out.push({
+          song: s,
+          slide: k,
+          tokLen,
+          uv: ov.uv ?? 0.0,
+          bp: ov.bp ?? 0.0,
+          bias: 0.0,
+        });
+      }
+    }
+    return out;
+  };
+
+  // 1. IDLE: orphan slide (tokLen=12) with inflated BP noise (raw=1.75) shrinks by sqrt(12/24)=0.707 -> 1.24 < lockRawMin(1.35) => NO false lock
+  const trIdle = new SongCtcTracker(songs);
+  for (const [seq, t] of [[1, 0], [2, 2.6], [3, 5.2]]) {
+    const r = trIdle.observe(
+      mkScores({ '1:5': { uv: -0.4, bp: 1.75 } }),
+      { uvBlank: 0.995, bpBlank: 0.89, usedUvr: true, varDb: -45.0, uvSeqId: seq },
+      t
+    );
+    assert.equal(r.song, null, `Orphan slide should not false-lock at t=${t}`);
+  }
+
+  // 2. Locked on Song 0 slide 0: orphan slide in Song 1 (raw=1.75) must NOT hijack via song switch
+  const trLocked = new SongCtcTracker(songs);
+  trLocked.observe(mkScores({ '0:0': { uv: 1.8, bp: 1.8 } }), { uvBlank: 0.91, bpBlank: 0.87, usedUvr: true, varDb: 12.0, uvSeqId: 1 }, 0);
+  trLocked.observe(mkScores({ '0:0': { uv: 1.8, bp: 1.8 } }), { uvBlank: 0.91, bpBlank: 0.87, usedUvr: true, varDb: 12.0, uvSeqId: 2 }, 2.6);
+  const lk = trLocked.observe(mkScores({ '0:0': { uv: 1.8, bp: 1.8 } }), { uvBlank: 0.91, bpBlank: 0.87, usedUvr: true, varDb: 12.0, uvSeqId: 3 }, 5.2);
+  assert.equal(lk.song, 0);
+  for (const [seq, t] of [[4, 7.8], [5, 10.4], [6, 13.0]]) {
+    const r = trLocked.observe(
+      mkScores({ '0:0': { uv: 0.8, bp: 0.8 }, '1:5': { uv: 1.75, bp: 1.75 } }),
+      { uvBlank: 0.92, bpBlank: 0.88, usedUvr: true, varDb: 5.0, uvSeqId: seq },
+      t
+    );
+    assert.equal(r.song, 0, `Orphan slide should not hijack Song 0 at t=${t}`);
+  }
+
+  // 3. When genuinely sung at strong evidence (raw=2.4 -> shrunk 1.70 >= lockRawMin), orphan slide still matches cleanly!
+  const trReal = new SongCtcTracker(songs);
+  trReal.observe(mkScores({ '1:4': { uv: 1.9, bp: 1.9 } }), { uvBlank: 0.91, bpBlank: 0.87, usedUvr: true, varDb: 12.0, uvSeqId: 1 }, 0);
+  trReal.observe(mkScores({ '1:4': { uv: 1.9, bp: 1.9 } }), { uvBlank: 0.91, bpBlank: 0.87, usedUvr: true, varDb: 12.0, uvSeqId: 2 }, 2.6);
+  const lk1 = trReal.observe(mkScores({ '1:4': { uv: 1.9, bp: 1.9 } }), { uvBlank: 0.91, bpBlank: 0.87, usedUvr: true, varDb: 12.0, uvSeqId: 3 }, 5.2);
+  assert.equal(lk1.song, 1);
+  assert.equal(lk1.slide, 4);
+  const adv = trReal.observe(
+    mkScores({ '1:5': { uv: 2.4, bp: 2.4 } }),
+    { uvBlank: 0.91, bpBlank: 0.87, usedUvr: true, varDb: 12.0, uvSeqId: 4 },
+    10.4
+  );
+  assert.equal(adv.song, 1);
+  assert.equal(adv.slide, 5);
+});

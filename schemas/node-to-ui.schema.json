@@ -65,6 +65,7 @@
         "speculativeAutoPaused": { "type": "boolean" },
         "smartDedupe": { "type": "boolean" },
         "quoteMatcher": { "type": "boolean" },
+        "mlRefSpotter": { "type": "boolean" },
         "language": { "enum": ["en", "ml", "ml-service"] },
         "mlInstalled": { "type": "boolean" },
         "svInstalled": { "type": "boolean" },

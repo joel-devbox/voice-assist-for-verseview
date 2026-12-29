@@ -55,7 +55,7 @@ test('mlRefSpot cross-book +-10s NMS favors higher book+margin+ch rank and suppr
   assert.equal(emitted[1].chapter, 2);
 });
 
-test('mlRefCand promotes only on rolling +-30s quote agreement in both directions and adopts numbered book', () => {
+test('mlRefCand promotes only on rolling +-45s quote agreement in both directions and adopts numbered book', () => {
   const asr = new StreamAsrManager(bibleStore);
   const emitted = [];
   asr.on('mlRefSpot', (e) => emitted.push(e));
@@ -64,14 +64,15 @@ test('mlRefCand promotes only on rolling +-30s quote agreement in both direction
     book: '2 Corinthians', bookNum: 47, chapter: 8, verse: 7, branch: 'Q', previewOnly: true,
     bookScore: 3.95, bookM2: 1.33, bookM90: 2.13, chScore: 5.10,
   };
-  // Unconfirmed candidate outside quote window does NOT emit
+  // Unconfirmed candidate outside quote window (>45s) does NOT emit
   asr._handleMlRefSpot(null, candCor, [], 100.0);
+  asr._handleMlRefSpot(null, null, [{ cardType: 'quoted', bookNum: 46, chNum: 8, verseNum: 7, reference: '1 Corinthians 8:7' }], 150.0);
   assert.equal(emitted.length, 0);
 
-  // Direction 1: cand arrives first, quote arrives 12s later (cite-then-read) -> promoted & corrected to 1 Corinthians
+  // Direction 1: cand arrives first, quote arrives 35s later (pastor intro before congregation reads) -> promoted & corrected
   asr._handleMlRefSpot(null, candCor, [], 1320.0);
   assert.equal(emitted.length, 0);
-  asr._handleMlRefSpot(null, null, [{ cardType: 'quoted', bookNum: 46, chNum: 8, verseNum: 7, reference: '1 Corinthians 8:7' }], 1332.0);
+  asr._handleMlRefSpot(null, null, [{ cardType: 'quoted', bookNum: 46, chNum: 8, verseNum: 7, reference: '1 Corinthians 8:7' }], 1355.0);
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0].book, '1 Corinthians');
   assert.equal(emitted[0].bookNum, 46);

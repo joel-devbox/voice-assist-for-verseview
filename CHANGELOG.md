@@ -2,6 +2,19 @@
 
 All notable changes to **Voice Assist for VerseVIEW** are documented here.
 
+## [1.0.0-rc.15] - 2026-12-29 (Pre-Release)
+### Added
+- **In-app Malayalam reference spotter toggle (`public/index.html`, `public/app.js`, `server.js`, `lib/streamAsrManager.js`):** Added **Enable experimental Malayalam reference spotter (beta)** in **About** (default **off**), wired through `POST /api/settings` and `schemas/node-to-ui.schema.json`.
+- **One-click Worship model button in Worship bar (`public/index.html`, `public/worship.js`):** Shows **Download Worship model (~30 MB)** whenever `vocalInstalled` is false, with live progress/retry state and fixed `status` forwarding in `public/app.js`.
+- **Short-slide Worship CTC variance regularization (`service/worship_ctc.py`, `lib/songs/songCtcTracker.js`):** Shrinks positive excess score by `sqrt(max(4, tokLen) / 24)` for orphan slides `< 24` tokens, eliminating Dec 27 `twoLines=true` `#2396[9]` hijacks with `0/239` hard-negative FP.
+- **Bidirectional Psalm spotter (`service/ml_ref_spotter.py`) & `45 s` Q+Q fusion (`lib/streamAsrManager.js`):** Rescues post-*sankeerthanam* chapters when pre-window is weak (`Psalm 73:27`) and widens Q+Q fusion `30 -> 45 s`.
+### Fixed
+- **Default installer model tasks (`packaging/installer.iss`):** Removed `checkedonce` from English, Malayalam (`--all`: IndicConformer + SraVaani), and Worship Vocal Isolation (~30 MB), and changed Worship Vocal Isolation to **checked by default**.
+- **Malayalam banner completeness (`public/app.js`):** Now triggers on `!mlInstalled || !svInstalled` with targeted ~660 MB copy when only SraVaani is missing.
+- **`stream_asr.py` live/WAV parity & `1.0 s` overlap:** Preserves `altText2` (SraVaani) when English text is empty, fixes `lang` attribution, and widens `cap_8s_split` overlap from `0.4 s` to `1.0 s`.
+- **Malayalam ref parser (`lib/refparse/malayalam.js`, `lib/refparse/normalize.js`):** Added numbered-only *joon*/*juun*, *yashaya*, *samgeeththa*, *madhaaya*, dropped-`i` possessives, locatives `-il`/`-ilum`, and context-safe lone `-um`.
+- **QuoteMatcher precision guards (`lib/refparse/quoteMatcher.js`, `lib/contextEngine.js`):** Requires stronger evidence for far active-chapter jumps, clears quote buffer on cross-chapter `whole_bible` hits, and tightens EN fallback during active ML sessions.
+
 ## [1.0.0-rc.14] - 2026-12-26 (Pre-Release)
 ### Fixed
 - **Battery / thermally-throttled Worship `hop=3.0s` tier (`service/stream_asr.py`):** Extended `hop_steps` to `(1.5, 2.0, 2.2, 2.6, 3.0)` with tiered saturation hysteresis (`overSatStreak >= 4` at `K=2, dutyEma > 1.01`, or `qHighStreak >= 2`), raised `uv_age_max` cap `8.2 -> 9.6 s`, and moved thermal-pause gate to `eff_hop >= 2.95` (keeps AC at `2.6 s` while stepping throttled laptops to `3.0 s`).

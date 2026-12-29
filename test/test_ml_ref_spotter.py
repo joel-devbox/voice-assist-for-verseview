@@ -100,6 +100,30 @@ class TestMlRefSpotter(unittest.TestCase):
         self.assertIsNone(s0)
         self.assertIsNone(q0)
 
+    def test_post_book_psalm_chapter_spotted_bidirectionally(self):
+        sp = self._make_spotter_with_real_tokens_if_available()
+
+        def paint(lp, text, start_f, step=3):
+            ids = sp._scorer._encode_text(text)
+            for k, tid in enumerate(ids):
+                f = start_f + k * step
+                if f + 2 < lp.shape[0]:
+                    lp[f:f + 2, tid] = -0.1
+                    lp[f:f + 2, 256] = -6.0
+            return start_f + len(ids) * step
+
+        # Post-book Psalm order: "sankeerthanam 73" (book BEFORE number)
+        lp = np.full((180, 257), -8.0, dtype=np.float32)
+        lp[:, 256] = -0.1
+        t = paint(lp, "\u0D38\u0D19\u0D4D\u0D15\u0D40\u0D7C\u0D24\u0D4D\u0D24\u0D28\u0D02", 14, step=3)
+        paint(lp, "\u0D0E\u0D34\u0D41\u0D2A\u0D24\u0D4D\u0D24\u0D3F \u0D2E\u0D42\u0D28\u0D4D\u0D28\u0D4D", max(t + 6, 56), step=3)
+        spot, qcand = sp.spot_logprobs_detailed(lp)
+        chosen = spot or qcand
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen["book"], "Psalm")
+        self.assertEqual(chosen["chapter"], 73)
+        self.assertTrue(chosen["previewOnly"])
+
     def test_no_malayalam_script_in_emitted_payload(self):
         sp = self._make_spotter_with_real_tokens_if_available()
         lp = np.full((160, 257), -8.0, dtype=np.float32)

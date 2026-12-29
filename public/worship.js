@@ -283,6 +283,23 @@
   function render() {
     const status = el('worshipStatus');
     const btn = el('worshipBtn');
+    const vocalBtn = el('worshipVocalBtn');
+    if (vocalBtn) {
+      if (vocalInstalled) {
+        vocalBtn.style.display = 'none';
+      } else {
+        vocalBtn.style.display = '';
+        if (vocalInstallState && vocalInstallState.state === 'installing') {
+          vocalBtn.disabled = true;
+          vocalBtn.textContent = `Downloading Worship model… (${vocalInstallState.percent || 0}%)`;
+        } else {
+          vocalBtn.disabled = false;
+          vocalBtn.textContent = vocalInstallState && vocalInstallState.state === 'error'
+            ? 'Retry Worship model (~30 MB)'
+            : 'Download Worship model (~30 MB)';
+        }
+      }
+    }
     el('worshipEvent').style.display = state.active ? 'none' : '';
     btn.textContent = state.active ? 'Stop Worship mode' : 'Start Worship mode';
     btn.classList.toggle('active', state.active);
@@ -361,7 +378,7 @@
           if (msg.modelInstall.state === 'done') vocalInstalled = true;
         }
         if (msg.audioHealth && typeof msg.audioHealth.clipsPerMin === 'number') micClipsPerMin = msg.audioHealth.clipsPerMin;
-        return renderPanel();
+        return render();
       } else return;
       render();
     },
@@ -398,6 +415,20 @@
     }
     el('worshipEnableToggle').addEventListener('change', (e) => applyEnabled(e.target.checked));
     el('worshipBtn').addEventListener('click', toggle);
+    const vocalBtn = el('worshipVocalBtn');
+    if (vocalBtn) {
+      vocalBtn.addEventListener('click', async () => {
+        vocalBtn.disabled = true;
+        const res = await apiPost('/api/models/install', { kind: 'vocal' });
+        const data = await res.json().catch(() => ({}));
+        if (!data.ok) {
+          vocalInstallState = { state: 'error', message: data.error || 'Stop listening first.' };
+        } else if (data.modelInstall) {
+          vocalInstallState = data.modelInstall;
+        }
+        render();
+      });
+    }
     el('worshipEvent').addEventListener('focus', loadEvents);
     el('worshipAuto').addEventListener('change', async (e) => {
       state.autoSwitch = e.target.checked;
